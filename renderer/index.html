@@ -11,7 +11,7 @@
 <body>
   <div class="titlebar">
     <div class="brand">
-      <img src="../assets/icon.png" alt="" />
+      <img src="../assets/app-icons/noir.png" alt="" />
       <span>Linkgeek</span>
       <div class="tb-actions">
       <div class="notif-wrap">
@@ -35,6 +35,8 @@
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="search" type="text" placeholder="Rechercher dans ta bibliothèque…  (Ctrl+K)" autocomplete="off" spellcheck="false" />
     </div>
+    <!-- Geek Coins balance, far right (filled by renderSidebar) -->
+    <button class="tb-coins" id="tb-coins" data-nav="shop" title="Mes Geek Coins" aria-label="Mes Geek Coins" hidden></button>
   </div>
 
   <div class="app">
@@ -48,6 +50,7 @@
         <button data-view="shop"><svg viewBox="0 0 24 24"><path d="M4 9h16l-1.2 10.2a2 2 0 0 1-2 1.8H7.2a2 2 0 0 1-2-1.8z"/><path d="M8.5 9V7a3.5 3.5 0 0 1 7 0v2"/></svg>Boutique<span class="count coins" id="nav-shop"></span></button>
         <button data-view="library"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="9" y="4" width="4" height="16" rx="1"/><path d="m15.5 5.2 3.9-1 3 15.5-3.9 1z"/></svg>Bibliothèque<span class="count" id="nav-count"></span></button>
         <button data-view="stats"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Statistiques</button>
+        <button data-view="tracker"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg>Tracker</button>
         <button data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Paramètres</button>
       </nav>
       <div class="side-title">Joués récemment</div>
@@ -73,6 +76,7 @@
   <script src="social-ui.js"></script>
   <script src="app.js"></script>
   <script src="chat-ui.js"></script>
+  <script src="tracker-ui.js"></script>
   <script src="tv.js"></script>
 </body>
 </html>

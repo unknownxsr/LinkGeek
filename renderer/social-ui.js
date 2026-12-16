@@ -245,11 +245,7 @@ async function shareModal() {
     <h2>${SHARE_IC}Partager Linkgeek</h2>
     <p class="soc-p">Envoie ce lien à tes amis : ils téléchargent Linkgeek et retrouvent tous leurs jeux au même endroit.</p>
     <div class="share-link"><input readonly value="${esc(info.url)}"><button class="btn-play sm" data-sh="link">Copier le lien</button></div>
-    <div class="share-ref">
-      <b>🎁 Parrainage : un booster offert à chacun</b>
-      <span>${info.code ? `Ton ami installe Linkgeek puis entre ton code <b class="mono">${esc(info.code)}</b> dans Amis : vous recevez chacun un booster gratuit.` : 'Connecte-toi au mode en ligne pour avoir ton code de parrainage.'}</span>
-      <div class="ref-prog"><div class="up-bar"><i style="width:${Math.round(((info.gained || 0) / (info.max || 5)) * 100)}%"></i></div><small>${info.gained || 0} / ${info.max || 5} boosters gagnés par parrainage</small></div>
-    </div>
+    ${info.code ? `<div class="share-ref"><b>Ton code ami : <span class="mono">${esc(info.code)}</span></b><span>Ton ami installe Linkgeek puis t'ajoute avec ce code dans Amis.</span></div>` : ''}
     <div class="row"><button class="ghost" data-sh="open">Ouvrir la page</button><button class="ghost" data-sh="close">Fermer</button><button class="primary" data-sh="message">Copier le message d'invitation</button></div>
   </div></div>`;
   root.onclick = async (e) => {
@@ -331,7 +327,7 @@ document.addEventListener('submit', async (e) => {
     try { await api.setLfg(true, { game: $('#lfg-game').value, note: $('#lfg-note').value }); toast('🔎 Ton statut « Recherche un coéquipier » est visible pendant 24 h'); document.activeElement.blur(); loadSocial(); } catch (err) { toast(errMsg(err), true); }
   } else if (f.id === 'ref-form') {
     e.preventDefault();
-    try { state.social = await api.claimReferral($('#ref-code').value); toast('🎁 Parrainage validé : un booster gratuit t\'attend dans Cartes !'); render(true); } catch (err) { toast(errMsg(err), true); }
+    try { state.social = await api.claimReferral($('#ref-code').value); toast('Parrainage validé'); render(true); } catch (err) { toast(errMsg(err), true); }
   } else if (f.id === 'contact-form') {
     e.preventDefault();
     const m = $('#contact-msg');

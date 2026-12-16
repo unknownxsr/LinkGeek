@@ -14,11 +14,11 @@ const { Challenges, RANKS, sanitizeRanks } = require('./src/challenges');
 const { Covers } = require('./src/covers');
 const { DiscordPresence } = require('./src/discord');
 const { setupUpdater } = require('./src/updater');
-const { Shop, SHOP_THEMES, SHOP_SEASONAL } = require('./src/shop');
-const { Cards, CARDS: CARD_LIST } = require('./src/cards');
+const { Shop, SHOP_THEMES } = require('./src/shop');
 const { Genres, GENRES } = require('./src/genres');
 const { Titles } = require('./src/titles');
 const { News } = require('./src/news');
+const { FortniteTracker } = require('./src/fortnite');
 const { Recommender } = require('./src/recommend');
 const { Notifier } = require('./src/notifier');
 const { Social, gameKey } = require('./src/social');
@@ -26,11 +26,11 @@ const { Chat } = require('./src/chat');
 
 const FREE_THEMES = ['classic', 'dark', 'light'];
 const THEMES = {
-  classic: { bg: '#0a0c11', symbol: '#c9cfdc' },
-  dark: { bg: '#050505', symbol: '#d0d0d0' },
-  light: { bg: '#eef0f5', symbol: '#2b3140' },
+  classic: { bg: '#0c0c0f', symbol: '#c9cfdc' },
+  dark: { bg: '#000000', symbol: '#d0d0d0' },
+  light: { bg: '#f2f2f7', symbol: '#2b3140' },
   // themes sold in the Boutique
-  ...Object.fromEntries([...SHOP_THEMES, ...SHOP_SEASONAL].map((t) => [t.id, { bg: t.c.bg, symbol: t.symbol }])),
+  ...Object.fromEntries(SHOP_THEMES.map((t) => [t.id, { bg: t.c.bg, symbol: t.symbol }])),
 };
 
 protocol.registerSchemesAsPrivileged([
@@ -52,11 +52,11 @@ let challenges;
 let covers;
 let updater;
 let shop;
-let cards;
 let genres;
 let titles;
 let news;
 let reco;
+let fortnite; // Tracker: Fortnite stats of any player (src/fortnite.js)
 const discord = new DiscordPresence();
 let lastFriendGames = null; // uid -> game id, to notify when a friend starts a game
 let lastFriendOnline = null; // uid -> online?, to notify when a friend comes online
@@ -72,7 +72,7 @@ let quitting = false;
  * Each type can be switched off. When Linkgeek is not the window in front (a game is,
  * or it is minimised / in the tray), they show at the top-right of the screen, on top of
  * the game. When Linkgeek is in front, the app shows its own toast instead. */
-const NOTIF_TYPES = ['trophy', 'friendOnline', 'friendGame', 'invite', 'message', 'duel', 'challenge', 'level', 'wheel', 'packs', 'update'];
+const NOTIF_TYPES = ['trophy', 'friendOnline', 'friendGame', 'invite', 'message', 'duel', 'challenge', 'level', 'wheel', 'update'];
 // Interface languages: French is the original; 'en' texts are written here with L(), the other
 // languages are translated from the French by the notification window (renderer/i18n-xx.js).
 const LANGS = ['fr', 'en', 'es', 'de', 'ru'];
@@ -119,20 +119,15 @@ function notify(type, n, inApp = false) {
 }
 const TIER_ACCENT = { bronze: '205,127,50', silver: '200,210,222', gold: '242,185,44', platinum: '159,216,255' };
 const localDay = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
-/** Once a day: the wheel can be spun / boosters can be opened (also right after midnight). */
+/** Once a day: the wheel can be spun (also right after midnight). */
 function checkDailyNotifs() {
-  if (!store || !shop || !cards || !challenges) return;
+  if (!store || !shop || !challenges) return;
   const seen = store.data.notifSeen || (store.data.notifSeen = {});
   const today = localDay();
   try {
     if (shop.wheel().free && seen.wheel !== today) {
       seen.wheel = today; store.save();
       notify('wheel', { kicker: L('Roulette du jour', 'Daily wheel'), title: L('Ton tour gratuit t\'attend', 'Your free spin is waiting'), body: L('Geek Coins, XP ou un thème au hasard : tente ta chance dans la Boutique.', 'Geek Coins, XP or a random theme: try your luck in the Shop.'), icon: '🎡', accent: '242,185,44' }, true);
-    }
-    const c = cards.list();
-    if (c.leftToday > 0 && (c.gifts > 0 || c.coins >= c.price) && seen.packs !== today) {
-      seen.packs = today; store.save();
-      notify('packs', { kicker: L('Cartes à collectionner', 'Collectible cards'), title: c.gifts > 0 ? L(`${c.gifts} booster${c.gifts > 1 ? 's' : ''} offert${c.gifts > 1 ? 's' : ''} à ouvrir`, `${c.gifts} gifted booster${c.gifts > 1 ? 's' : ''} to open`) : L(`${c.leftToday} boosters à ouvrir aujourd'hui`, `${c.leftToday} boosters to open today`), body: L('Ouvre-les dans Succès → Cartes.', 'Open them in Achievements → Cards.'), icon: '🃏', accent: '181,107,255' }, true);
     }
   } catch { /* not ready */ }
 }
@@ -183,9 +178,6 @@ function socialEvent(kind, e) {
   } else if (kind === 'duelEnd') {
     const won = e.result === 'won'; const draw = e.result === 'draw';
     notify('duel', { kicker: L('Duel terminé', 'Duel over'), title: won ? L(`Tu gagnes ${e.stake * 2} Geek Coins !`, `You win ${e.stake * 2} Geek Coins!`) : draw ? L('Égalité : mise rendue', 'Draw: stake given back') : L('Duel perdu', 'Duel lost'), body: `${e.mine} – ${e.theirs}`, icon: won ? '🏆' : draw ? '🤝' : '⚔️', accent: won ? '242,185,44' : '255,92,120' }, true);
-  } else if (kind === 'referralPack') {
-    send('cards:gift', { what: '+1 booster', by: L('Parrainage', 'Referral'), packs: 1 });
-    notify('packs', { kicker: L('Parrainage', 'Referral'), title: L('Booster offert !', 'Free booster!'), body: e.why === 'referred' ? L('Merci d\'avoir rejoint Linkgeek grâce à un ami.', 'Thanks for joining Linkgeek through a friend.') : L('Un ami que tu as invité a installé Linkgeek.', 'A friend you invited installed Linkgeek.'), icon: '🃏', accent: '181,107,255' });
   }
 }
 let offlineSent = false;
@@ -206,10 +198,20 @@ function titleContext() {
   let a = null;
   try { a = achievements.list(); } catch { /* not ready */ }
   return {
-    fps: count('fps'), survival: count('survival'), adventure: count('adventure'),
+    fps: count('fps'), survival: count('survival'), adventure: count('adventure'), builder: count('builder'), racing: count('racing'),
+    friends: online && online.session ? (online.snapshot.friends || []).length : 0,
+    months: monthsOnLinkgeek(),
     achPct: a && a.total ? Math.floor((a.unlocked / a.total) * 100) : 0,
     level: challenges.levelInfo().level,
   };
+}
+
+/** Whole months since the account was created (or since first use on this PC), for the « Doyen » title. */
+function monthsOnLinkgeek() {
+  const m = store.data.membership || {};
+  const seen = Object.values(store.data.firstSeen || {});
+  const since = m.joinedAt || (seen.length ? Math.min(...seen) : null);
+  return since ? Math.max(0, Math.floor((Date.now() - since) / (30.44 * 86400000))) : 0;
 }
 
 function announceTitles(list) {
@@ -280,6 +282,49 @@ function announceAchievements(list) {
   });
 }
 
+/* ---------------- App icon (Paramètres → Apparence) ---------------- */
+// Icons the player can pick; files in assets/app-icons (build/make-app-icons.ps1). The first one is the default.
+const APP_ICONS = ['noir', 'blanc', 'eclipse', 'galaxie', 'pyramides', 'givre', 'sable', 'marbre', 'obsidienne', 'acier', 'kintsugi', 'montagnes'];
+const appIconId = () => (APP_ICONS.includes(store && store.data.settings.appIcon) ? store.data.settings.appIcon : APP_ICONS[0]);
+function appIconFile(ext) {
+  return path.join(__dirname, 'assets', 'app-icons', `${appIconId()}.${ext}`);
+}
+/** Linkgeek's own shortcuts (Bureau, menu Démarrer, démarrage) take the chosen icon. Installed app only. */
+function updateShortcutIcons() {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const links = [
+    path.join(app.getPath('desktop'), 'Linkgeek.lnk'),
+    path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Linkgeek', 'Linkgeek.lnk'),
+    startupLink(),
+  ];
+  const icon = appIconFile('ico');
+  for (const lnk of links) {
+    try {
+      if (!fs.existsSync(lnk)) continue;
+      const cur = shell.readShortcutLink(lnk);
+      if (path.resolve(cur.target || '').toLowerCase() !== path.resolve(process.execPath).toLowerCase()) continue; // not ours
+      if ((cur.icon || '').toLowerCase() === icon.toLowerCase()) continue;
+      shell.writeShortcutLink(lnk, 'update', { icon, iconIndex: 0 });
+    } catch { /* locked or unreadable: keep it */ }
+  }
+}
+/** Window, taskbar (pinned too), tray and shortcuts show the chosen icon. */
+function applyAppIcon() {
+  try {
+    if (win && !win.isDestroyed()) {
+      win.setIcon(nativeImage.createFromPath(appIconFile(process.platform === 'win32' ? 'ico' : 'png')));
+      if (process.platform === 'win32') win.setAppDetails({ appId: 'com.zenshyy.linkgeek', appIconPath: appIconFile('ico'), appIconIndex: 0, relaunchCommand: `"${process.execPath}"`, relaunchDisplayName: 'Linkgeek' });
+    }
+    if (tray) tray.setImage(trayImage());
+  } catch (e) { console.error('app icon', e); }
+  updateShortcutIcons();
+}
+function trayImage() {
+  return process.platform === 'win32'
+    ? nativeImage.createFromPath(appIconFile('ico')) // Windows takes the 16/24/32 px frame it needs
+    : nativeImage.createFromPath(appIconFile('png')).resize({ width: 16, height: 16 });
+}
+
 function createWindow() {
   const theme = THEMES[store.data.settings.theme] || THEMES.classic;
   win = new BrowserWindow({
@@ -290,7 +335,7 @@ function createWindow() {
     backgroundColor: theme.bg,
     title: 'Linkgeek',
     // .ico on Windows: the window and taskbar pick the exact size they need (16 … 256)
-    icon: path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    icon: appIconFile(process.platform === 'win32' ? 'ico' : 'png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: theme.symbol, height: 52 },
     show: false,
@@ -307,7 +352,7 @@ function createWindow() {
     try {
       win.setAppDetails({
         appId: 'com.zenshyy.linkgeek',
-        appIconPath: path.join(__dirname, 'assets', 'icon.ico'),
+        appIconPath: appIconFile('ico'),
         appIconIndex: 0,
         relaunchCommand: `"${process.execPath}"`,
         relaunchDisplayName: 'Linkgeek',
@@ -331,10 +376,7 @@ function createWindow() {
 }
 
 function createTray() {
-  const icon = process.platform === 'win32'
-    ? nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.ico')) // Windows takes the 16/24/32 px frame it needs
-    : nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
-  tray = new Tray(icon);
+  tray = new Tray(trayImage());
   tray.setToolTip('Linkgeek');
   buildTrayMenu();
   tray.on('click', () => { win.show(); win.focus(); });
@@ -403,7 +445,7 @@ function getProfile() {
   const m = store.data.membership || {};
   const seen = Object.values(store.data.firstSeen || {});
   return {
-    name: p.name || base.name || 'Joueur', avatar, customAvatar: !!p.avatar, steamName: base.name || null, top5,
+    name: p.name || base.name || 'Joueur', avatar, customAvatar: !!p.avatar, customBanner: (p.banner && p.banner.data) || null, steamName: base.name || null, top5,
     // the window makes a small JPEG of a custom picture so friends can see it (see profile:setAvatarShare)
     needsAvatarShare: !!(p.avatar && fs.existsSync(p.avatar) && !(p.avatarShare && p.avatarShare.src === (p.avatarV || 0))),
     account: acc ? { email: acc.email, name: acc.name } : null,
@@ -415,6 +457,7 @@ function getProfile() {
     ultimate: a ? a.ultimate : null, // "Linkgeek Ultime" trophy: special badge
     friendCount: online && online.session ? (online.snapshot.friends || []).length : null,
     socials: p.socials || {},
+    bio: p.bio || '',
     // online only: date the account was created + member number (founder = first 100)
     member: m.member || null,
     joinedAt: m.joinedAt || null,
@@ -423,25 +466,11 @@ function getProfile() {
     title: titles ? titles.equipped() : null,
     frameChoice: p.frame || 'auto',
     showcase: showcaseFor(p, a),
-    bestCards: bestCards(),
   };
 }
 
-/**
- * The 2 best collectible cards: rarest first, then holo, then avec skin, then sans skin.
- * Shared as { id, holo }: id + "skin" = the skinned version (ids stay a-z for the rules).
- */
-function bestCards() {
-  if (!cards) return [];
-  const RANK = { mythic: 4, legendary: 3, epic: 2, rare: 1, common: 0 };
-  const vr = (c) => (c.holo > 0 ? 2 : c.skinN > 0 ? 1 : 0);
-  return cards.list().cards.filter((c) => c.n > 0)
-    .sort((a, b) => RANK[b.rarity] - RANK[a.rarity] || vr(b) - vr(a) || b.n - a.n || a.num - b.num)
-    .slice(0, 2).map((c) => ({ id: vr(c) === 1 ? c.id + 'skin' : c.id, holo: c.holo > 0 }));
-}
-
-/** The 3 showcased achievements, resolved (a slot whose achievement is locked again shows empty). */
-const SHOWCASE_SLOTS = 3;
+/** The 5 showcased achievements, resolved (a slot whose achievement is locked again shows empty). */
+const SHOWCASE_SLOTS = 5;
 function showcaseFor(p, a) {
   const items = a ? a.items : [];
   return Array.from({ length: SHOWCASE_SLOTS }, (_, i) => {
@@ -599,7 +628,7 @@ function setStartup(enabled) {
   const args = (app.isPackaged ? '' : `"${app.getAppPath()}" `) + '--hidden';
   shell.writeShortcutLink(lnk, 'create', {
     target: process.execPath, args, cwd: path.dirname(process.execPath),
-    icon: path.join(__dirname, 'assets', 'icon.ico'), iconIndex: 0, description: 'Linkgeek',
+    icon: appIconFile('ico'), iconIndex: 0, description: 'Linkgeek',
   });
 }
 
@@ -774,7 +803,7 @@ function adminStats(snap) {
 function requireAdmin() { if (!isAdmin()) throw new Error('Réservé à l\'administrateur de Linkgeek'); }
 
 /**
- * Admin gift of a Boutique item (theme, seasonal theme, frame): gives it or takes it back.
+ * Admin gift of a Boutique item (theme, frame): gives it or takes it back.
  * Taking back the applied theme goes back to the default one; a removed frame stops showing
  * on its own (frameFor only accepts unlocked frames). Returns { item, themeReset }.
  */
@@ -789,26 +818,6 @@ function applyItemGrant(id, remove) {
   }
   if (item.kind === 'frame' && online) online.updateIdentity(); // friends see the frame change
   return { item, themeReset };
-}
-
-/**
- * Cards part of an admin gift: { card: id | 'all' (+ "skin" = avec skin), cardN (±), holo, packs (±) },
- * all checked. Gives out.variant: 'base' (sans skin), 'skin' or 'holo'.
- */
-function cardGrant(g) {
-  const out = {};
-  const n = Math.trunc(Number(g && g.cardN));
-  if (g && g.card && Number.isFinite(n) && n !== 0) {
-    let id = String(g.card);
-    let skin = false;
-    if (id !== 'all' && !CARD_LIST.some((c) => c.id === id) && id.endsWith('skin')) { id = id.slice(0, -4); skin = true; }
-    if (id !== 'all' && !CARD_LIST.some((c) => c.id === id)) throw new Error('Carte inconnue');
-    out.card = id; out.cardN = Math.max(-999, Math.min(999, n)); out.holo = !!g.holo;
-    out.variant = out.holo ? 'holo' : skin ? 'skin' : 'base';
-  }
-  const p = Math.trunc(Number(g && g.packs));
-  if (Number.isFinite(p) && p !== 0) out.packs = Math.max(-999, Math.min(999, p));
-  return out;
 }
 
 /** Accepts the firebaseConfig snippet copied from the Firebase console, or JSON. */
@@ -835,6 +844,9 @@ function currentActivity() {
       cover: steamId ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${steamId}/header.jpg` : remote,
     };
   }
+  // status chosen in Amis: « Invisible » = friends see me offline (and not my game); « Ne pas déranger » = red dot
+  if (store.data.settings.invisible) return { state: 'offline', game: null };
+  if (dndActive()) return { state: 'dnd', game };
   const idle = powerMonitor.getSystemIdleTime();
   return { state: !game && idle >= 600 ? 'away' : 'online', game };
 }
@@ -875,11 +887,17 @@ function getCard() {
   if (sc.length) card.showcase = sc;
   const soc = (store.data.profile && store.data.profile.socials) || {};
   if (Object.keys(soc).length) card.socials = { ...soc };
+  if (p.bio) card.bio = String(p.bio).slice(0, 80);
+  // my 40 most played games (name + hours): friends see the games we have in common in « Comparer »
+  const played = games.filter((g) => !g.hidden && g.playtimeSec >= 360).sort((x, y) => y.playtimeSec - x.playtimeSec).slice(0, 40)
+    .map((g) => ({ n: g.name.slice(0, 120), h: Math.round(g.playtimeSec / 360) / 10 }));
+  if (played.length) card.played = played;
   const rec = getRecords();
   const monthGame = rec.month.gameId && games.find((g) => g.id === rec.month.gameId);
   card.records = {
     longestMin: rec.longest ? Math.round(rec.longest.ms / 60000) : 0,
     bestStreak: rec.streak.best,
+    streak: rec.streak.current,
     ...(monthGame ? { monthGame: monthGame.name.slice(0, 120) } : {}),
   };
   if (top && top.playtimeSec > 0) card.top = { name: top.name.slice(0, 120), hours: Math.round(top.playtimeSec / 360) / 10, ...(httpsArt(top) ? { cover: httpsArt(top) } : {}) };
@@ -887,8 +905,6 @@ function getCard() {
   const bannerGame = (p.top5 || []).map((id) => byId.get(id)).find(Boolean) || top;
   const banner = httpsBanner(bannerGame);
   if (banner) card.banner = banner;
-  const best = bestCards();
-  if (best.length) card.bestCards = best;
   return card;
 }
 
@@ -979,6 +995,7 @@ function getSettings() {
   try { dataSize = fs.statSync(store.file).size; } catch { /* ignore */ }
   return {
     theme: s.theme || 'classic',
+    appIcon: appIconId(),
     ownedThemes: shop ? [...shop.data.owned] : [],
     closeToTray: s.closeToTray !== false,
     startup: fs.existsSync(startupLink()),
@@ -996,6 +1013,7 @@ function getSettings() {
     dnd: DND_MODES.includes(s.dnd) ? s.dnd : 'competitive',
     dndGames: s.dndGames || [],
     dndActive: store ? dndActive() : false,
+    invisible: !!s.invisible,
     weeklyBoard: s.weeklyBoard !== false,
     discord: { ...discordConfig(), connected: discord.ready },
     language: LANGS.includes(s.language) ? s.language : 'fr',
@@ -1049,6 +1067,26 @@ function registerIpc() {
 
   ipcMain.handle('profile:setName', (_e, name) => setProfile({ name: String(name || '').trim().slice(0, 32) || undefined }));
 
+  // one line under the title, visible by friends (control characters removed, 80 characters max)
+  // bytes of a picture shown in the app (local file behind nexus-img:, or an https image), so the
+  // renderer can draw it on a canvas it exports (a profile card) without the canvas being "tainted"
+  ipcMain.handle('img:bytes', async (_e, src) => {
+    try {
+      const u = new URL(String(src || ''));
+      if (u.protocol === 'nexus-img:') {
+        const p = u.searchParams.get('p');
+        if (!p || !IMG_EXT.test(p) || !fs.existsSync(p) || fs.statSync(p).size > 15e6) return null;
+        return new Uint8Array(fs.readFileSync(p));
+      }
+      if (u.protocol !== 'https:') return null;
+      const r = await net.fetch(u.toString(), { signal: AbortSignal.timeout(8000) });
+      if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) return null;
+      const buf = new Uint8Array(await r.arrayBuffer());
+      return buf.length <= 15e6 ? buf : null;
+    } catch { return null; }
+  });
+  ipcMain.handle('profile:setBio', (_e, bio) => setProfile({ bio: String(bio || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || undefined }));
+
   ipcMain.handle('profile:setSocials', (_e, s) => {
     const socials = {};
     for (const k of Object.keys(SOCIAL_RE)) { const v = cleanSocial(k, s && s[k]); if (v) socials[k] = v; }
@@ -1098,6 +1136,10 @@ function registerIpc() {
   ipcMain.handle('reco:refresh', async () => ({ profile: reco.profile(), result: await reco.compute(), fresh: true }));
 
   ipcMain.handle('news:refresh', async () => { await news.fill(steamGamesByPlaytime(), null, true); send('library:changed'); return true; });
+  /* ---- Tracker (Fortnite stats of any player, through the Firebase function) ---- */
+  ipcMain.handle('tracker:fortnite', (_e, q) => fortnite.search(q || {}));
+  ipcMain.handle('tracker:recent', () => fortnite.recent());
+  ipcMain.handle('tracker:clearRecent', () => fortnite.clearRecent());
 
   ipcMain.handle('game:setGenres', (_e, id, list) => {
     genres.setOverride(String(id), Array.isArray(list) ? list.map(String) : null);
@@ -1110,22 +1152,19 @@ function registerIpc() {
     if (prize.kind === 'xp') setTimeout(payWheelXp, 5300);
     return { prize, shop: { ...shop.list(challenges.levelInfo().level), titles: titles.list() }, profile: getProfile() };
   });
-  ipcMain.handle('shop:buy', (_e, id, apply) => {
-    const t = shop.buy(String(id), challenges.levelInfo().level);
-    if (apply) { store.data.settings.theme = t.id; applyTheme(t.id); store.save(); }
-    return { shop: { ...shop.list(challenges.levelInfo().level), titles: titles.list() }, settings: getSettings() };
-  });
-  /* ---- Collectible cards (boosters bought with tokens) ---- */
+  /** Buys one of today's Boutique items (theme or frame); apply = wear it right away. */
+  const buyItem = (id, apply) => {
+    const it = shop.buy(String(id));
+    let profile;
+    if (it.kind === 'theme' && apply) { store.data.settings.theme = it.id; applyTheme(it.id); store.save(); }
+    if (it.kind === 'frame') profile = apply ? setProfile({ frame: it.id }) : getProfile();
+    return { item: { id: it.id, kind: it.kind, name: it.name }, shop: { ...shop.list(challenges.levelInfo().level), titles: titles.list() }, settings: getSettings(), profile: profile || getProfile() };
+  };
+  ipcMain.handle('shop:buy', (_e, id, apply) => buyItem(id, apply));
   /** Called by the window when it opens (and now and then): pays today's login streak bonus once. */
   ipcMain.handle('shop:claimLogin', () => {
     const r = shop.claimLogin();
     return { result: r, shop: { ...shop.list(challenges.levelInfo().level), titles: titles.list() } };
-  });
-  ipcMain.handle('cards:get', () => cards.list());
-  ipcMain.handle('cards:open', () => {
-    const gift = cards.gifts > 0;
-    const pulls = cards.open();
-    return { pulls, gift, cards: cards.list(), shop: { ...shop.list(challenges.levelInfo().level), titles: titles.list() } };
   });
   /* ---- Mode TV / manette: full screen, the renderer draws the big interface ---- */
   ipcMain.handle('tv:set', (_e, on) => {
@@ -1136,17 +1175,9 @@ function registerIpc() {
     }
     return tvMode;
   });
-  ipcMain.handle('cards:fuse', (_e, rarity) => {
-    const pull = cards.fuse(String(rarity));
-    return { pull, cards: cards.list() };
-  });
-  ipcMain.handle('shop:buyFrame', (_e, id, apply) => {
-    const f = shop.buyFrame(String(id));
-    const profile = apply ? setProfile({ frame: f.id }) : getProfile();
-    return { shop: { ...shop.list(challenges.levelInfo().level), titles: titles.list() }, profile };
-  });
+  ipcMain.handle('shop:buyFrame', (_e, id, apply) => buyItem(id, apply));
 
-  /** 3 showcased achievements: only unlocked ones, each at most once. */
+  /** 5 showcased achievements: only unlocked ones, each at most once. */
   ipcMain.handle('profile:setShowcase', (_e, keys) => {
     const got = new Set(achievements.list().items.filter((it) => it.tier >= 1).map((it) => it.key));
     const seen = new Set();
@@ -1183,6 +1214,32 @@ function registerIpc() {
     return true;
   });
 
+  /** Banner from my photos: the file picked, read here; the window crops and shrinks it (canvas). */
+  ipcMain.handle('profile:pickBanner', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choisir une bannière',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    if (fs.statSync(r.filePaths[0]).size > 25 * 1024 * 1024) throw new Error('Image trop lourde (25 Mo maximum)');
+    return { bytes: new Uint8Array(fs.readFileSync(r.filePaths[0])) };
+  });
+  /** Saves the banner (JPEG, about 1500 × 500) and shares it with my friends; null = back to the automatic banner. */
+  ipcMain.handle('profile:setBanner', (_e, dataUrl) => {
+    const p = store.data.profile || {};
+    if (dataUrl == null) delete p.banner;
+    else {
+      const d = String(dataUrl);
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 200000) throw new Error('Image invalide');
+      p.banner = { v: crypto.createHash('sha1').update(d).digest('hex').slice(0, 16), data: d };
+    }
+    store.data.profile = p;
+    store.save();
+    if (online) online.publishBanner().catch(() => {});
+    return getProfile();
+  });
+
   ipcMain.handle('profile:pickAvatar', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: 'Choisir une photo de profil',
@@ -1208,6 +1265,10 @@ function registerIpc() {
       if (!FREE_THEMES.includes(patch.theme) && !shop.owns(patch.theme)) throw new Error('Ce thème s\'achète dans la Boutique');
       s.theme = patch.theme; applyTheme(s.theme);
     }
+    if (patch && APP_ICONS.includes(patch.appIcon)) {
+      s.appIcon = patch.appIcon;
+      applyAppIcon();
+    }
     if (patch && typeof patch.closeToTray === 'boolean') s.closeToTray = patch.closeToTray;
     if (patch && typeof patch.startup === 'boolean') setStartup(patch.startup);
     if (patch && typeof patch.notifyFriends === 'boolean') s.notifyFriends = patch.notifyFriends;
@@ -1226,6 +1287,8 @@ function registerIpc() {
         .map((b) => ({ id: b.id, hidden: !!b.hidden }));
     }
     if (patch && DND_MODES.includes(patch.dnd)) s.dnd = patch.dnd;
+    if (patch && typeof patch.invisible === 'boolean') s.invisible = patch.invisible;
+    if (patch && (DND_MODES.includes(patch.dnd) || typeof patch.invisible === 'boolean') && online && online.session) setTimeout(() => online.heartbeat(true).catch(() => {}), 50); // friends see the new status right away
     if (patch && typeof patch.dndGame === 'string') {
       // marks / unmarks one game as « partie classée »
       const l = new Set(s.dndGames || []);
@@ -1322,12 +1385,9 @@ function registerIpc() {
     const coins = Math.trunc(Number(g && g.coins));
     const hasCoins = Number.isFinite(coins) && coins !== 0;
     const hasAch = !!(g && g.ach);
-    const cg = cardGrant(g);
     const hasItem = !!(g && g.item);
-    if (!hasXp && !hasLevel && !hasCoins && !hasAch && !cg.card && !cg.packs && !hasItem) throw new Error('Indique de l\'XP, un niveau, des Geek Coins, un succès, un article, des cartes ou des boosters');
+    if (!hasXp && !hasLevel && !hasCoins && !hasAch && !hasItem) throw new Error('Indique de l\'XP, un niveau, des Geek Coins, un succès ou un article');
     const itemRes = hasItem ? applyItemGrant(g.item, g.itemRemove) : null;
-    if (cg.card) cards.giveCard(cg.card, cg.cardN, cg.variant);
-    if (cg.packs) cards.addPacks(cg.packs);
     if (hasXp || hasLevel) {
       challenges.grant({
         xp: hasXp ? Math.max(-100000, Math.min(100000, xp)) : undefined,
@@ -1337,7 +1397,7 @@ function registerIpc() {
     }
     if (hasCoins) shop.add(Math.max(-1000000, Math.min(1000000, coins)), `${coins > 0 ? 'Geek Coins ajoutés' : 'Geek Coins retirés'} (admin)`);
     const ach = hasAch ? grantAchOrTitle(String(g.ach), g.tier) : null;
-    return { ...afterGrant(), shop: shop.list(challenges.levelInfo().level), ach, cards: cards.list(), themeReset: !!(itemRes && itemRes.themeReset), settings: getSettings() };
+    return { ...afterGrant(), shop: shop.list(challenges.levelInfo().level), ach, themeReset: !!(itemRes && itemRes.themeReset), settings: getSettings() };
   });
   ipcMain.handle('admin:shopCatalog', () => { requireAdmin(); return shop.catalog(); });
   ipcMain.handle('admin:achCatalog', () => {
@@ -1364,7 +1424,6 @@ function registerIpc() {
     await online.sendGrant(uid, {
       xp: Number(g.xp), level: g.level ? Number(g.level) : undefined, note: g.note,
       coins: Number(g.coins), ach: g.ach || undefined, tier: g.ach ? Number(g.tier) : undefined,
-      ...((cg) => ({ ...cg, card: cg.card && cg.variant === 'skin' ? cg.card + 'skin' : cg.card }))(cardGrant(g)), // keeps the « avec skin » version
       item: g.item && shop.catalog().some((x) => x.id === g.item) ? g.item : undefined,
       itemRemove: g.item ? !!g.itemRemove : undefined,
     });
@@ -1508,11 +1567,11 @@ function registerIpc() {
   ipcMain.handle('share:copy', (_e, what) => {
     const code = online && online.code;
     const SHARE = {
-      fr: [`Rejoins-moi sur Linkgeek, le launcher qui regroupe tous tes jeux 🎮\nTélécharge-le ici : ${DOWNLOAD_URL}`, `\nPuis entre mon code ami ${code} dans Amis : on reçoit chacun un booster gratuit !`],
-      en: [`Join me on Linkgeek, the launcher that brings all your games together 🎮\nDownload it here: ${DOWNLOAD_URL}`, `\nThen enter my friend code ${code} in Friends: we both get a free booster!`],
-      es: [`Únete a mí en Linkgeek, el launcher que reúne todos tus juegos 🎮\nDescárgalo aquí: ${DOWNLOAD_URL}`, `\nLuego introduce mi código de amigo ${code} en Amigos: ¡cada uno recibe un sobre gratis!`],
-      de: [`Komm zu mir auf Linkgeek, den Launcher, der all deine Spiele vereint 🎮\nHier herunterladen: ${DOWNLOAD_URL}`, `\nGib dann meinen Freundescode ${code} unter Freunde ein: Wir bekommen beide einen kostenlosen Booster!`],
-      ru: [`Присоединяйся ко мне в Linkgeek — лаунчере, который собирает все твои игры 🎮\nСкачать: ${DOWNLOAD_URL}`, `\nПотом введи мой код друга ${code} во вкладке «Друзья»: каждый из нас получит бесплатный бустер!`],
+      fr: [`Rejoins-moi sur Linkgeek, le launcher qui regroupe tous tes jeux 🎮\nTélécharge-le ici : ${DOWNLOAD_URL}`, `\nPuis entre mon code ami ${code} dans Amis pour qu'on joue ensemble !`],
+      en: [`Join me on Linkgeek, the launcher that brings all your games together 🎮\nDownload it here: ${DOWNLOAD_URL}`, `\nThen enter my friend code ${code} in Friends so we can play together!`],
+      es: [`Únete a mí en Linkgeek, el launcher que reúne todos tus juegos 🎮\nDescárgalo aquí: ${DOWNLOAD_URL}`, `\nLuego introduce mi código de amigo ${code} en Amigos para jugar juntos.`],
+      de: [`Komm zu mir auf Linkgeek, den Launcher, der all deine Spiele vereint 🎮\nHier herunterladen: ${DOWNLOAD_URL}`, `\nGib dann meinen Freundescode ${code} unter Freunde ein, dann spielen wir zusammen!`],
+      ru: [`Присоединяйся ко мне в Linkgeek — лаунчере, который собирает все твои игры 🎮\nСкачать: ${DOWNLOAD_URL}`, `\nПотом введи мой код друга ${code} во вкладке «Друзья», и будем играть вместе!`],
     }[uiLang()];
     const text = what === 'message' ? SHARE[0] + (code ? SHARE[1] : '') : DOWNLOAD_URL;
     clipboard.writeText(text);
@@ -1524,6 +1583,14 @@ function registerIpc() {
   ipcMain.handle('chat:open', (_e, fid) => chat.open(String(fid || '')));
   ipcMain.handle('chat:close', () => { chat.close(); });
   ipcMain.handle('chat:send', (_e, fid, text) => chat.send(String(fid || ''), String(text || '')));
+  // group conversations
+  const gidArg = (id) => { const s = String(id || ''); return s.startsWith('g:') ? s.slice(2) : s; };
+  const uidList = (l) => (Array.isArray(l) ? l.slice(0, 20).map((u) => String(u || '')).filter(Boolean) : []);
+  ipcMain.handle('chat:groupCreate', (_e, name, uids) => chat.createGroup(String(name || ''), uidList(uids)));
+  ipcMain.handle('chat:groupAdd', (_e, id, uids) => chat.addToGroup(gidArg(id), uidList(uids)));
+  ipcMain.handle('chat:groupRename', (_e, id, name) => chat.renameGroup(gidArg(id), String(name || '')));
+  ipcMain.handle('chat:groupRemove', (_e, id, uid) => chat.removeFromGroup(gidArg(id), String(uid || '')));
+  ipcMain.handle('chat:groupLeave', (_e, id) => chat.leaveGroup(gidArg(id)));
   ipcMain.handle('admin:feedback', () => { requireAdmin(); return social.listFeedback(); });
   ipcMain.handle('admin:feedbackDelete', (_e, id) => { requireAdmin(); return social.deleteFeedback(String(id)); });
 
@@ -1606,6 +1673,74 @@ function registerIpc() {
     if (r.canceled || !r.filePaths[0]) return false;
     store.data.overrides[id] = { ...(store.data.overrides[id] || {}), cover: 'nexus-img://local/?p=' + encodeURIComponent(r.filePaths[0]) };
     store.save();
+    return true;
+  });
+
+  /**
+   * Every official artwork of a game, to pick its cover: the launcher's own images, then the Steam ones
+   * (the game's own Steam page, or the one found by name for the other launchers): covers, wide capsules,
+   * hero, store background and screenshots. Only the images that really exist are returned.
+   */
+  const artCache = new Map(); // appid -> { at, items }
+  ipcMain.handle('game:artworks', async (_e, id) => {
+    const g = library.games().find((x) => x.id === id);
+    if (!g) throw new Error('Jeu introuvable');
+    const items = [];
+    const seen = new Set();
+    const add = (url, kind, label) => {
+      if (typeof url !== 'string' || !/^https:\/\//.test(url) || url.length > 600) return;
+      const key = url.split('?')[0].replace(/_2x(\.\w+)$/, '$1');
+      if (seen.has(key)) return;
+      seen.add(key); items.push({ url, kind, label });
+    };
+    const ov = store.data.overrides[id] || {};
+    const base = library.games().find((x) => x.id === id) || {};
+    for (const [k, kind, label] of [['cover', 'tall', 'Jaquette'], ['header', 'wide', 'Bannière'], ['hero', 'wide', 'Grande image']]) {
+      const u = base[k];
+      if (u && u !== ov.cover) add(u, kind, label);
+    }
+    const appid = g.source === 'steam' ? g.id.split(':')[1] : covers && covers.cache[id] && covers.cache[id].appid;
+    if (appid && /^\d+$/.test(String(appid))) {
+      let hit = artCache.get(String(appid));
+      if (!hit || Date.now() - hit.at > 6 * 3600000) {
+        const CDN = `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}`;
+        const list = [
+          [`${CDN}/library_600x900_2x.jpg`, 'tall', 'Jaquette Steam (HD)'], [`${CDN}/library_600x900.jpg`, 'tall', 'Jaquette Steam'],
+          [`${CDN}/header.jpg`, 'wide', 'En-tête Steam'], [`${CDN}/capsule_616x353.jpg`, 'wide', 'Vignette Steam'], [`${CDN}/library_hero.jpg`, 'wide', 'Grande image Steam'],
+        ];
+        try {
+          const r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&l=french`, { signal: AbortSignal.timeout(8000) });
+          const j = r.ok ? await r.json() : null;
+          const d = j && j[appid] && j[appid].success && j[appid].data;
+          if (d) {
+            if (d.capsule_imagev5) list.push([d.capsule_imagev5, 'wide', 'Capsule']);
+            if (d.background_raw) list.push([d.background_raw, 'wide', 'Fond de la page Steam']);
+            for (const s of (d.screenshots || []).slice(0, 12)) list.push([s.path_full, 'wide', 'Capture d\'écran']);
+          }
+        } catch { /* offline: CDN images only */ }
+        // keep only the images that exist (some games have no tall cover, for instance)
+        const ok = await Promise.all(list.map(async ([u]) => {
+          try { const r = await fetch(u, { method: 'HEAD', signal: AbortSignal.timeout(6000) }); return r.ok; } catch { return false; }
+        }));
+        hit = { at: Date.now(), items: list.filter((_, i) => ok[i]) };
+        artCache.set(String(appid), hit);
+      }
+      for (const [u, kind, label] of hit.items) add(u, kind, label);
+    }
+    // the Microsoft Store images (games that are not on Steam, or a second choice), found by name
+    try { for (const [u, kind, label] of await covers.msArtworks(g)) add(u, kind, label); } catch { /* offline */ }
+    return { items, current: ov.cover || null };
+  });
+  /** Picks one of those artworks as the cover (null = back to the original cover). */
+  ipcMain.handle('game:setCoverUrl', (_e, id, url) => {
+    if (!library.games().some((x) => x.id === id)) throw new Error('Jeu introuvable');
+    const ov = { ...(store.data.overrides[id] || {}) };
+    if (url == null) delete ov.cover;
+    else if (typeof url === 'string' && /^https:\/\//.test(url) && url.length <= 600) ov.cover = url;
+    else throw new Error('Image invalide');
+    store.data.overrides[id] = ov;
+    store.save();
+    send('library:changed');
     return true;
   });
 
@@ -1736,6 +1871,12 @@ app.whenReady().then(async () => {
       const p = store.data.profile || {};
       return p.avatar && p.avatarShare && p.avatarShare.data ? { v: p.avatarShare.v, data: p.avatarShare.data } : null;
     },
+    getBanner: () => {
+      const p = store.data.profile || {};
+      return p.banner && p.banner.data ? { v: p.banner.v, data: p.banner.data } : null;
+    },
+    loadBannerCache: () => store.data.friendBanners || {},
+    saveBannerCache: (c) => { store.data.friendBanners = c; store.save(); },
     loadAvatarCache: () => store.data.friendAvatars || {},
     saveAvatarCache: (c) => { store.data.friendAvatars = c; store.save(); },
     getWeekly:() => ({ ...weekInfo(), enabled: store.data.settings.weeklyBoard !== false, country: systemRegion() }),
@@ -1781,20 +1922,6 @@ app.whenReady().then(async () => {
         send('shop:coins', { n, why });
       }
       if (typeof g.ach === 'string' && g.ach) { try { grantAchOrTitle(g.ach, Number(g.tier)); } catch { /* unknown trophy */ } }
-      try {
-        const cg = cardGrant({ card: g.card, cardN: g.cardN, holo: g.holo, packs: g.packs });
-        if (cg.card) cards.giveCard(cg.card, cg.cardN, cg.variant);
-        if (cg.packs) cards.addPacks(cg.packs);
-        if (cg.card || cg.packs) {
-          const what = [];
-          if (cg.packs) what.push(`${cg.packs > 0 ? '+' : ''}${cg.packs} booster${Math.abs(cg.packs) > 1 ? 's' : ''}`);
-          if (cg.card) {
-            const name = cg.card === 'all' ? 'toutes les cartes' : `« ${CARD_LIST.find((c) => c.id === cg.card).name} »`;
-            what.push(`${cg.cardN > 0 ? '+' : ''}${cg.cardN} ${{ holo: 'holo ', skin: 'avec skin ', base: 'sans skin ' }[cg.variant] || ''}× ${name}`);
-          }
-          send('cards:gift', { what: what.join(' · '), by, packs: cg.packs || 0 });
-        }
-      } catch { /* unknown card */ }
       if (typeof g.item === 'string' && g.item) {
         try {
           const r = applyItemGrant(g.item, g.itemRemove === true);
@@ -1811,6 +1938,7 @@ app.whenReady().then(async () => {
         const myGame = currentActivity().game;
         achievements.notePlayedWith(myGame, snap.friends);
         achievements.schedule();
+        titles.schedule(); // « Boute-en-train » (10 amis)
         challenges.notePlayedWith(myGame, snap.friends);
         challenges.schedule();
       }
@@ -1824,7 +1952,7 @@ app.whenReady().then(async () => {
     version: () => app.getVersion(),
     coins: () => shop.data.coins,
     addCoins: (n, why) => { shop.add(n, why); send('shop:coins', { n, why }); },
-    addPacks: (n) => { cards.addPacks(n); },
+    addPacks: () => {}, // no more boosters (the collectible cards were removed)
     onEvent: socialEvent,
     onChange: (st) => send('social:changed', st),
   });
@@ -1851,12 +1979,17 @@ app.whenReady().then(async () => {
   library.genres = genres;
   news = new News(store);
   library.news = news;
+  fortnite = new FortniteTracker({ store, getConfig: firebaseConfig, getToken: () => (online ? online.token() : Promise.reject(new Error('offline'))) });
   reco = new Recommender(store, () => library.games(), (id) => (genres.cache[id] || {}).tags, () => library.ownedSteam || new Set());
   titles = new Titles(store, titleContext, announceTitles);
   shop = new Shop(store);
-  cards = new Cards(store, shop);
+  shop.legacyOk = isAdmin; // the old themes and frames (sold before 2.1) are shown to the admin only
+  // the collectible cards were removed (2.1): their saved data goes too
+  if (store.data.cards) { delete store.data.cards; store.save(); }
   shop.init(challenges.levelInfo().level); // tokens for the levels reached before the Boutique existed
   setTimeout(payWheelXp, 8000); // wheel XP not added because Linkgeek closed during the spin
+  // the Christmas theme was removed (2.1): taken out of the collection
+  if (shop.data.owned.includes('noel')) { shop.data.owned = shop.data.owned.filter((id) => id !== 'noel'); store.save(); }
   // a bought theme that is no longer owned (edited file): back to the default
   const th = store.data.settings.theme;
   if (th && !FREE_THEMES.includes(th) && !shop.owns(th)) store.data.settings.theme = 'classic';
@@ -1864,6 +1997,7 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   createTray();
+  setTimeout(updateShortcutIcons, 4000); // after an update the installer rewrites them with the default icon
 
   updater = setupUpdater({
     send,

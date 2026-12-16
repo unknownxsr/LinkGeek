@@ -3,6 +3,17 @@
 **The reference project folder is `C:\Users\sacha\Documents\Linkgeek-projet`.** Make every change there.
 `E:\Claude Code\Developpement\NexusLauncher` is the old working copy. It is kept in sync but is no longer the reference.
 
+## Token budget (read this first)
+Several files are huge, and reading them whole burns the usage limit fast:
+`renderer/app.js` (~370 KB), `renderer/styles.css` (~350 KB), `renderer/i18n.js` / `i18n-es.js` / `i18n-de.js` / `i18n-ru.js` (150–190 KB each), `main.js` (~105 KB), `src/online.js` (~42 KB).
+- Never Read these files in full. Grep for the function, CSS class, `data-*` attribute or string first, then Read only that range (offset/limit, about 150 lines).
+- Translations: to add a string, Grep the nearest existing entry in each i18n file and Edit next to it. Do not open the files whole.
+- Do not re-read a file already read in this session unless it changed.
+- For broad questions ("where is X handled?"), use an Explore subagent: it returns only the conclusion.
+- Keep command output short: filter long logs (`| Select-Object -Last 30`, `Select-String`) instead of printing them whole.
+- `node_modules/`, `dist/`, lock files, logs and secrets are blocked in `.claude/settings.json`. Do not work around it.
+- Feature details are in `docs/claude-details.md`. Read only the relevant section, when working on that feature.
+
 ## What it is
 Linkgeek is an Electron 39 game launcher for Windows. The interface is in French, with an English mode. It brings together:
 - **Libraries:** Steam, Epic, Xbox/Game Pass, Microsoft Store (older UWP games, identified through the Store catalog), Battle.net, Ubisoft Connect, EA app, GOG and games added by hand.
@@ -28,15 +39,13 @@ Node is not always on PATH in the tool shell. In PowerShell, start with:
 - `renderer/`:
   - `app.js` is vanilla JS. Views are template strings, and clicks go through delegation on `data-*` attributes.
   - The CSP forbids inline handlers.
-  - `i18n.js` is the English layer: a French→English dictionary plus regex patterns, applied to the DOM.
+  - `i18n.js` is the English layer: a French→English dictionary plus regex patterns, applied to the DOM. `i18n-es/de/ru.js` have the same structure: add new strings to their `D` and `P` directly (the old generator script is gone).
+  - Amis page (`viewFriends`, classes `am-*`) and messaging (`chat-ui.js`): see `docs/claude-details.md`.
 - `src/`:
-  - Shop: `shop.js` holds the catalog of paid themes and the tokens (1 token per 5 XP of challenge, 20 + 5 × level per new level). Each theme's CSS lives in `styles.css` under `:root[data-theme="…"]`. Rank frames are resolved in `main.js` (`frameFor`).
-  - Titles: `titles.js` holds the profile titles and their conditions, computed by `titleContext()` in `main.js`. Each title's progress relies on the genres from `genres.js`, which uses SteamSpy tags; the player can override a genre by hand.
-  - Recommendations: `recommend.js` builds the player profile (families of SteamSpy tags weighted by playtime), then picks popular games from SteamSpy tag lists that the player doesn't own (`library.ownedSteam`), with Steam store prices (12 h cache).
-  - News: `news.js` fetches Steam announcements through the public ISteamNews API (3 h cache, Nouveau badge, Nouveautés panel and home section). Non-Steam games only get a link.
-  - Libraries and assets: `scanners/` (one file per platform; `xbox.js` covers Xbox/Game Pass and Microsoft Store games; `others.js` covers Battle.net, Ubisoft, EA and GOG through the registry), `library.js`, `covers.js` (artwork found by name through the Steam store search) and `tracker.js` (processes, every 20 s).
-  - Progress: `achievements.js`, `challenges.js` (XP, levels, ranks).
-  - Online and integrations: `online.js` (Firebase REST, SSE streams, account deletion, protected level), `discord.js` (named-pipe IPC, no dependency), `updater.js`.
+  - Libraries: `scanners/` (one file per platform), `library.js`, `covers.js`, `tracker.js`.
+  - Progress: `achievements.js`, `challenges.js` (XP, levels, ranks). Shop: `shop.js`. Titles: `titles.js` + `genres.js`. Recommendations: `recommend.js`. News: `news.js`.
+  - Online and integrations: `online.js`, `chat.js`, `discord.js`, `updater.js`.
+  - Tracker (Fortnite stats of any player): `fortnite.js` → Firebase function `fortniteStats` (`firebase/functions/`); page in `renderer/tracker-ui.js`. See `docs/claude-details.md`.
   - Storage: `store.js`, which writes `%APPDATA%\Linkgeek\library.json`.
 - `firebase/database.rules.json`:
   - Contains the placeholder `__ADMIN_EMAIL__`. "Copier les règles" replaces it with the admin's email, so the email is never shipped.

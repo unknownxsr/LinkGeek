@@ -324,7 +324,7 @@ class Online {
     for (const g of grants) paths.push(`grants/${me}/${g}`);
     if (code) paths.push(`codes/${code}`);
     for (const w of (this.getWeeklyWeeks ? this.getWeeklyWeeks() : [])) paths.push(`weekly/${w}/${me}`);
-    paths.push(`avatars/${me}`, `discord/${me}`, `discordLinks/${me}`);
+    paths.push(`avatars/${me}`, `banners/${me}`, `discord/${me}`, `discordLinks/${me}`);
     if (this.getExtraDeletePaths) paths.push(...this.getExtraDeletePaths()); // coéquipier, invites, duels index…
     paths.push(`users/${me}`);
     let failed = 0;
@@ -361,6 +361,7 @@ class Online {
     await this.publishAdmin();
     await this.publishFrame().catch(() => {});
     await this.publishAvatar().catch(() => {});
+    await this.publishBanner().catch(() => {});
     await this.publishLevel();
     await this.publishCard(true);
   }
@@ -371,6 +372,7 @@ class Online {
     await this.db('PATCH', `users/${this.session.uid}`, { name: id.name || 'Joueur', photo: id.photo || null }).catch(() => {});
     await this.publishFrame().catch(() => {});
     await this.publishAvatar().catch(() => {});
+    await this.publishBanner().catch(() => {});
     await this.publishLevel().catch(() => {});
     await this.publishCard().catch(() => {});
   }
@@ -422,9 +424,10 @@ class Online {
       await this.db('PUT', `cards/${this.session.uid}`, card);
       this.lastCard = key;
     } catch {
-      // rules from an older version (no "banner" / "bestCards" yet): publish the rest of the card anyway
-      if (!card.banner && !card.bestCards) return;
-      const { banner, bestCards, ...rest } = card;
+      // rules from an older version (no "banner", "bio", "played" or records.streak yet): publish the rest anyway
+      const { banner, bestCards, bio, played, ...rest } = card;
+      if (rest.records && 'streak' in rest.records) { const { streak, ...r } = rest.records; rest.records = r; }
+      if (JSON.stringify(rest) === key) return;
       try { await this.db('PUT', `cards/${this.session.uid}`, rest); this.lastCard = key; } catch { /* ignore */ }
     }
   }
@@ -548,6 +551,54 @@ class Online {
       await this.db('DELETE', `avatars/${uid}`).catch(() => {});
       this.me.avatarV = null;
     }
+  }
+
+  /**
+   * Custom profile banner (a photo chosen by the player): a JPEG in banners/{uid}, and its version in
+   * users/{uid}/bannerV so friends download it only when it changes. None: friends see the automatic banner.
+   */
+  async publishBanner() {
+    if (!this.session || !this.getBanner) return;
+    const uid = this.session.uid;
+    const b = this.getBanner();
+    const cur = (this.me && this.me.bannerV) || null;
+    if (b) {
+      if (cur === b.v) return;
+      await this.db('PUT', `banners/${uid}`, { data: b.data });
+      await this.db('PATCH', `users/${uid}`, { bannerV: b.v });
+      this.me.bannerV = b.v;
+    } else if (cur) {
+      await this.db('PATCH', `users/${uid}`, { bannerV: null });
+      await this.db('DELETE', `banners/${uid}`).catch(() => {});
+      this.me.bannerV = null;
+    }
+  }
+
+  /** A friend's custom banner (cached on this PC, refreshed when its version changes), or null. */
+  friendBanner(fid, u) {
+    const v = u && typeof u.bannerV === 'string' ? u.bannerV : null;
+    if (!v) return null;
+    if (!this.bannerCache) this.bannerCache = (this.loadBannerCache && this.loadBannerCache()) || {};
+    const c = this.bannerCache[fid];
+    if (c && c.v === v) return c.data;
+    this.fetchBanner(fid, v);
+    return (c && c.data) || null;
+  }
+
+  async fetchBanner(fid, v) {
+    this.bannerLoading = this.bannerLoading || new Set();
+    if (this.bannerLoading.has(fid)) return;
+    this.bannerLoading.add(fid);
+    try {
+      const r = await this.db('GET', `banners/${fid}`);
+      const data = r && typeof r.data === 'string' && /^data:image\/jpeg;base64,/.test(r.data) ? r.data : null;
+      if (data) {
+        this.bannerCache[fid] = { v, data };
+        for (const k of Object.keys(this.bannerCache)) if (!this.friendIds.includes(k)) delete this.bannerCache[k];
+        if (this.saveBannerCache) this.saveBannerCache(this.bannerCache);
+        this.rebuild();
+      }
+    } catch { /* rules not republished yet: automatic banner meanwhile */ } finally { this.bannerLoading.delete(fid); }
   }
 
   /** A friend's custom picture (cached on this PC, refreshed when its version changes). */
@@ -681,7 +732,11 @@ class Online {
     if (!changed && !force && this.lastBeat && Date.now() - this.lastBeat < HEARTBEAT_MS - 2000) return;
     const body = { state: a.state, game: a.game || null, lastSeen: SV_TIME };
     if (changed || force) body.since = SV_TIME;
-    const res = await this.db('PATCH', `presence/${this.session.uid}`, body);
+    // older server rules don't know 'dnd' yet: fall back to 'online' rather than stop sending presence
+    const res = await this.db('PATCH', `presence/${this.session.uid}`, body).catch((e) => {
+      if (body.state !== 'dnd') throw e;
+      return this.db('PATCH', `presence/${this.session.uid}`, { ...body, state: 'online' });
+    });
     if (res && typeof res.lastSeen === 'number') this.serverOffset = res.lastSeen - Date.now();
     this.lastActivityKey = key;
     this.lastBeat = Date.now();
@@ -761,6 +816,7 @@ class Online {
         uid: fid,
         name: (u && u.name) || 'Joueur',
         photo: this.friendPhoto(fid, u),
+        customBanner: this.friendBanner(fid, u),
         level: (u && Number(u.level)) || 1,
         admin: !!(u && u.admin),
         card: this.cards[fid] || null,

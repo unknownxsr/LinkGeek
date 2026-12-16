@@ -8,12 +8,16 @@ const TITLES = [
   { key: 'gamemaster', name: 'Maître du jeu', icon: 'crown', goal: 100, desc: 'Atteindre le niveau 100', metric: (c) => c.level },
   { key: 'survivor', name: 'Survivant', icon: 'tent', goal: 10, desc: 'Jouer à 10 jeux de survie (Raft, Palworld, No Man\'s Sky…)', metric: (c) => c.survival },
   { key: 'adventurer', name: 'Aventurier', icon: 'map', goal: 15, desc: 'Jouer à 15 jeux d\'aventure ou de RPG', metric: (c) => c.adventure },
+  { key: 'builder', name: 'Bâtisseur', icon: 'hammer', goal: 8, desc: 'Jouer à 8 jeux de gestion ou de simulation', metric: (c) => c.builder },
+  { key: 'racer', name: 'Pilote', icon: 'wheel', goal: 8, desc: 'Jouer à 8 jeux de course ou de sport', metric: (c) => c.racing },
+  { key: 'party', name: 'Boute-en-train', icon: 'party', goal: 10, desc: 'Avoir 10 amis sur Linkgeek', metric: (c) => c.friends },
+  { key: 'doyen', name: 'Doyen', icon: 'hourglass', goal: 12, unit: 'mois', desc: 'Être sur Linkgeek depuis 1 an', metric: (c) => c.months },
 ];
 
 class Titles {
   /**
    * @param {object} store
-   * @param {() => object} getContext  { fps, survival, adventure, achPct, level }
+   * @param {() => object} getContext  { fps, survival, adventure, builder, racing, friends, months, achPct, level }
    * @param {(list) => void} onUnlock
    */
   constructor(store, getContext, onUnlock) {

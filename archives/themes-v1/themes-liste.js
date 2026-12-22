@@ -1,0 +1,48 @@
+// Les 20 thèmes vendus dans la Boutique jusqu'en décembre 2026 (extrait de src/shop.js).
+// rg() et RARITIES viennent de src/shop.js.
+const THEMES = [
+  // ---- Éléments
+  { id: 'sable', col: 'elements', rarity: 'rare', name: 'Sable', desc: 'Dunes au crépuscule, ocre et sable chaud',
+    c: { bg: '#2a1428', side: '#26141f', card: '#33202a', text: '#fdf0e2', muted: '#b89578', accent: 'linear-gradient(135deg,#f0a860,#ffd9a8)', glow: rg('232,148,79', 0.5) }, symbol: '#ffd9a8' },
+  { id: 'montagnes', col: 'elements', rarity: 'rare', name: 'Montagnes', desc: 'Montagnes au coucher du soleil, ciel rose et brume qui glisse',
+    c: { bg: '#16112a', side: '#1d1633', card: '#2a1f3d', text: '#fff2ea', muted: '#c09aac', accent: 'linear-gradient(135deg,#f6a57a,#ffd2a0)', glow: 'linear-gradient(180deg, transparent 40%, rgba(138,74,120,.55) 70%, rgba(228,138,110,.6))' }, symbol: '#ffd2a0' },
+  { id: 'sapins', col: 'elements', rarity: 'rare', name: 'Sapins', desc: 'Forêt de sapins au crépuscule, avec des lucioles',
+    c: { bg: '#0b1a1c', side: '#0f2124', card: '#1a302f', text: '#f1fbf2', muted: '#93b29b', accent: 'linear-gradient(135deg,#e8e27a,#f6f3b8)', glow: 'linear-gradient(180deg, transparent 40%, rgba(63,106,92,.55) 70%, rgba(217,207,134,.5))' }, symbol: '#e8e27a' },
+  { id: 'cerisiers', col: 'elements', rarity: 'rare', name: 'Cerisiers', desc: 'Cerisier en fleurs au crépuscule, pétales qui tombent',
+    c: { bg: '#1a0f24', side: '#21142d', card: '#2e1d3c', text: '#fff2f7', muted: '#bf98b2', accent: 'linear-gradient(135deg,#f49ac4,#ffd3e6)', glow: 'linear-gradient(180deg, transparent 40%, rgba(110,58,102,.55) 70%, rgba(180,96,126,.6))' }, symbol: '#f49ac4' },
+  { id: 'grandsfonds', col: 'elements', rarity: 'rare', name: 'Grands fonds', desc: 'Sous l\'océan : rayons de lumière, algues et bulles',
+    c: { bg: '#041421', side: '#06192a', card: '#0d2a40', text: '#eafaff', muted: '#7fa9ba', accent: 'linear-gradient(135deg,#38d6f5,#a8eeff)', glow: 'radial-gradient(70% 50% at 50% 0%, rgba(120,220,255,.4), transparent 70%)' }, symbol: '#38d6f5' },
+  { id: 'orage', col: 'elements', rarity: 'epic', name: 'Orage', desc: 'Nuages, pluie battante et éclairs qui illuminent l\'écran',
+    c: { bg: '#0b1018', side: '#0f1520', card: '#1a2333', text: '#eef4ff', muted: '#8592aa', accent: 'linear-gradient(135deg,#7cc4ff,#d6ecff)', glow: 'radial-gradient(70% 40% at 50% 0%, rgba(88,104,132,.7), transparent 70%)' }, symbol: '#7cc4ff' },
+  { id: 'blizzard', col: 'elements', rarity: 'epic', name: 'Blizzard', desc: 'Tempête de neige, rafales de vent et givre sur les bords',
+    c: { bg: '#0c1420', side: '#0f1827', card: '#1e2d42', text: '#f2f8ff', muted: '#8fa3ba', accent: 'linear-gradient(135deg,#e6f6ff,#6fb8f0)', glow: 'radial-gradient(60% 55% at 50% 40%, rgba(170,215,255,.3), transparent 70%)' }, symbol: '#9fd8ff' },
+  { id: 'menthe', col: 'elements', rarity: 'common', name: 'Menthe', desc: 'Vert sapin sombre et accent menthe',
+    c: { bg: '#08130f', side: '#0c1914', card: '#152a21', text: '#ecfbf3', muted: '#86ad9a', accent: 'linear-gradient(135deg,#5fdba6,#b8f2d6)', glow: rg('95,219,166', 0.3) }, symbol: '#b8f2d6' },
+  { id: 'lagon', col: 'elements', rarity: 'common', name: 'Lagon', desc: 'Bleu-vert profond et accent turquoise',
+    c: { bg: '#061316', side: '#09191d', card: '#122a30', text: '#eafbfd', muted: '#7fa9b0', accent: 'linear-gradient(135deg,#35c6d6,#a8eef5)', glow: rg('53,198,214', 0.3) }, symbol: '#a8eef5' },
+  { id: 'pyramides', col: 'elements', rarity: 'legendary', name: 'Pyramides', desc: 'Pyramides sous une lune géante, sable porté par le vent et étoiles qui scintillent',
+    c: { bg: '#05060f', side: '#0a0c1c', card: '#161838', text: '#fff6dc', muted: '#a89a80', accent: 'linear-gradient(135deg,#f7e08a,#d9922a)', glow: 'radial-gradient(120px 60px at 90% 0%, rgba(245,217,138,0.3), transparent)' }, symbol: '#f5d98a' },
+  // ---- Arcade & rétro
+  // ---- Matières précieuses
+  { id: 'bordeaux', col: 'matieres', rarity: 'common', name: 'Bordeaux', desc: 'Rouge vin profond et accent framboise',
+    c: { bg: '#170a0e', side: '#1f0e13', card: '#2f1720', text: '#fbeef1', muted: '#b48c97', accent: 'linear-gradient(135deg,#e8657f,#f6b3c0)', glow: rg('232,101,127', 0.3) }, symbol: '#f6b3c0' },
+  { id: 'marbre', col: 'matieres', rarity: 'epic', name: 'Marbre blanc', desc: 'Thème clair : marbre blanc veiné de gris, dorures sobres',
+    c: { bg: '#f2efe9', side: '#e7e2d8', card: '#ffffff', text: '#2a2620', muted: '#9a917f', accent: 'linear-gradient(135deg,#c8962a,#f2d27a)', glow: 'linear-gradient(130deg, transparent 52%, rgba(120,110,95,.2) 53%, transparent 55%)' }, symbol: '#2a2620', light: true },
+  { id: 'mandarine', col: 'arcade', rarity: 'common', name: 'Mandarine', desc: 'Brun orangé sombre et accent orange vif',
+    c: { bg: '#1a0d04', side: '#221207', card: '#331c0d', text: '#fff4ea', muted: '#c39572', accent: 'linear-gradient(135deg,#ff9a2e,#ffd3a1)', glow: rg('255,154,46', 0.3) }, symbol: '#ffd3a1' },
+  { id: 'matrix', col: 'arcade', rarity: 'legendary', name: 'Matrix', desc: 'Pluie de code sur deux plans, balayage CRT et blocs vert phosphore',
+    c: { bg: '#000000', side: '#000000', card: '#061209', text: '#c9ffd9', muted: '#3f8a57', accent: 'linear-gradient(135deg,#00ff66,#00b84a)', glow: 'radial-gradient(120px 60px at 90% 0%, rgba(0,255,102,0.3), transparent)' }, symbol: '#7dffad' },
+  // ---- Cosmos & arcanes
+  { id: 'lanternes', col: 'cosmos', rarity: 'rare', name: 'Lanternes', desc: 'Lanternes célestes qui s\'envolent au-dessus d\'un lac',
+    c: { bg: '#0e0b22', side: '#13102b', card: '#221a40', text: '#fff6ea', muted: '#ad9d9a', accent: 'linear-gradient(135deg,#ffad42,#ffd89a)', glow: 'radial-gradient(70% 45% at 50% 100%, rgba(255,140,60,.45), transparent 70%)' }, symbol: '#ffad42' },
+  { id: 'hyperespace', col: 'cosmos', rarity: 'epic', name: 'Hyperespace', desc: 'Traînées d\'étoiles qui jaillissent du centre, en vitesse lumière',
+    c: { bg: '#070616', side: '#0b0a1f', card: '#1a1640', text: '#f2f0ff', muted: '#8f89b8', accent: 'linear-gradient(135deg,#8b7bff,#5fc8ff)', glow: 'radial-gradient(40% 45% at 50% 50%, rgba(200,220,255,.45), rgba(120,110,255,.18) 45%, transparent 75%)' }, symbol: '#8b7bff' },
+  { id: 'lavande', col: 'cosmos', rarity: 'common', name: 'Lavande', desc: 'Violet-gris sombre et accent lavande doux',
+    c: { bg: '#110f1a', side: '#161322', card: '#221e33', text: '#f3f0ff', muted: '#9a92bd', accent: 'linear-gradient(135deg,#a99cf0,#ddd6ff)', glow: rg('169,156,240', 0.3) }, symbol: '#ddd6ff' },
+  { id: 'indigo', col: 'cosmos', rarity: 'common', name: 'Indigo', desc: 'Bleu nuit violacé et accent bleu électrique',
+    c: { bg: '#0b0a20', side: '#100e2b', card: '#1b1840', text: '#f0f0ff', muted: '#8f8fc4', accent: 'linear-gradient(135deg,#6f7cff,#b9c0ff)', glow: rg('111,124,255', 0.3) }, symbol: '#b9c0ff' },
+  { id: 'eclipse', col: 'cosmos', rarity: 'epic', name: 'Éclipse', desc: 'Disque noir et couronne dorée en haut à droite',
+    c: { bg: '#050505', side: '#050505', card: '#1a1a1a', text: '#fff8e8', muted: '#8a806c', accent: 'linear-gradient(135deg,#ffc04d,#ffe7a3)', glow: 'radial-gradient(120px 60px at 90% 0%, rgba(255,192,77,0.35), transparent)' }, symbol: '#ffe7a3' },
+  { id: 'galaxy', col: 'cosmos', rarity: 'legendary', name: 'Galaxie', desc: 'Galaxie spirale qui tourne, étoiles en profondeur et étoiles filantes',
+    c: { bg: '#04020b', side: '#04020b', card: '#130f27', text: '#efeaff', muted: '#8c82b8', accent: 'linear-gradient(135deg,#a855f7,#ec4899 55%,#38bdf8)', glow: 'radial-gradient(120px 60px at 90% 0%, rgba(168,85,247,0.4), transparent)' }, symbol: '#38bdf8' },
+];

@@ -1,0 +1,16 @@
+{
+  "name": "linkgeek-functions",
+  "private": true,
+  "description": "Linkgeek server relay (stats Tracker, Twitch link and live status)",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.6.0",
+    "firebase-functions": "^7.4.0"
+  }
+}

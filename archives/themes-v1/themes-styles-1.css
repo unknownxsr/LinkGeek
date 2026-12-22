@@ -1,0 +1,28 @@
+/* ===== Boutique themes ===== */
+:root[data-theme="matrix"] { --bg: #000000; --bg-2: #030a05; --panel: #061209; --panel-2: #08180c; --media: #08160c; --text: #c9ffd9; --text-2: #92dca8; --muted: #5fb37a; --faint: #3f8a57; --accent: #00ff66; --accent-2: #00b84a; --grad: linear-gradient(135deg, #00ff66 0%, #00b84a 100%); --border: rgba(0, 255, 102, 0.1); --border-2: rgba(0, 255, 102, 0.2); --glow-1: rgba(0, 255, 102, 0.08); --glow-2: transparent; --font: Consolas, "Cascadia Mono", monospace; }
+:root[data-theme="matrix"] .btn-play { color: #10140c; }
+:root[data-theme="galaxy"] { --bg: #04020b; --bg-2: #080516; --panel: rgba(18, 14, 38, 0.88); --panel-2: rgba(23, 18, 48, 0.94); --media: #130f27; --text: #efeaff; --text-2: #cfc6f0; --muted: #9a90c4; --faint: #6a6096; --accent: #c084fc; --accent-2: #38bdf8; --grad: linear-gradient(135deg, #a855f7 0%, #ec4899 55%, #38bdf8 100%); --border: rgba(168, 85, 247, 0.14); --border-2: rgba(168, 85, 247, 0.26); --glow-1: rgba(168, 85, 247, 0.22); --glow-2: rgba(56, 189, 248, 0.12); }
+
+/* ----- Epic themes ----- */
+/* Matrix: code rain canvas (see theme FX in app.js) + phosphor glow */
+:root[data-theme="matrix"] h1, :root[data-theme="matrix"] .section-head h2 { text-shadow: 0 0 12px rgba(0, 255, 102, .55); }
+:root[data-theme="matrix"] .panel, :root[data-theme="matrix"] .card .cover-wrap { box-shadow: 0 0 0 1px rgba(0, 255, 102, .08), 0 0 24px -12px rgba(0, 255, 102, .5); }
+/* Galaxy: star field canvas + nebula */
+@keyframes nebula { 0% { transform: rotate(0deg) scale(1.1); } 100% { transform: rotate(360deg) scale(1.1); } }
+:root[data-theme="galaxy"] body::before {
+  inset: -30%;
+  background:
+    radial-gradient(35% 25% at 70% 30%, rgba(168, 85, 247, .22), transparent 70%),
+    radial-gradient(30% 22% at 30% 70%, rgba(236, 72, 153, .14), transparent 70%),
+    radial-gradient(25% 20% at 55% 55%, rgba(56, 189, 248, .1), transparent 70%);
+  filter: blur(20px);
+  animation: nebula 180s linear infinite;
+}
+:root[data-theme="galaxy"] .panel { backdrop-filter: blur(6px); }
+@keyframes holo-hue { to { filter: hue-rotate(360deg); } }
+/* theme FX canvas (Matrix rain, Galaxy stars) sits behind the app */
+#theme-fx { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 0; }
+:root[data-theme="matrix"] #theme-fx { opacity: .42; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme] body::before { animation: none !important; }
+}

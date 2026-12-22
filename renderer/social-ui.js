@@ -95,8 +95,7 @@ const fmtDuel = (d, n) => (d.kind === 'challenges' ? `${n} défi${n > 1 ? 's' : 
   : n >= 60 ? `${Math.floor(n / 60)} h ${String(n % 60).padStart(2, '0')}` : `${n} min`);
 const duelWhat = (d) => (d.kind === 'challenges' ? 'Qui fait le plus de défis ?' : `Qui joue le plus à ${d.game ? d.game.name : 'ce jeu'} ?`);
 function duelEndsIn() {
-  const end = new Date(); end.setHours(0, 0, 0, 0); end.setDate(end.getDate() - ((end.getDay() + 6) % 7) + 7);
-  const ms = end - Date.now();
+  const ms = LGTime.nextWeek() - Date.now(); // the week ends on Monday at 1:00 (Paris time)
   const d = Math.floor(ms / 86400000); const h = Math.floor((ms % 86400000) / 3600000);
   return d > 0 ? `${d} j ${h} h` : `${h} h ${String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0')}`;
 }
@@ -152,7 +151,7 @@ function duelModal(fid = '') {
   const draw = (kind = 'game', stake = 50) => {
     root.innerHTML = `<div class="modal-bg"><div class="modal soc-modal dl-modal">
       <h2>⚔️ Lancer un duel</h2>
-      <p class="soc-p">Le duel dure jusqu'à dimanche minuit. Ton ami doit l'accepter et miser autant que toi.</p>
+      <p class="soc-p">Le duel dure jusqu'au lundi suivant à 1 h du matin. Ton ami doit l'accepter et miser autant que toi.</p>
       <div class="fields soc-form">
         <label>Ami<select id="sd-f">${friends.map((f) => `<option value="${esc(f.uid)}" ${f.uid === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
         <div class="dl-kinds segmented"><button class="${kind === 'game' ? 'active' : ''}" data-sd-kind="game">🎮 Temps de jeu sur un jeu</button><button class="${kind === 'challenges' ? 'active' : ''}" data-sd-kind="challenges">✅ Nombre de défis</button></div>
@@ -245,11 +244,7 @@ async function shareModal() {
     <h2>${SHARE_IC}Partager Linkgeek</h2>
     <p class="soc-p">Envoie ce lien à tes amis : ils téléchargent Linkgeek et retrouvent tous leurs jeux au même endroit.</p>
     <div class="share-link"><input readonly value="${esc(info.url)}"><button class="btn-play sm" data-sh="link">Copier le lien</button></div>
-    <div class="share-ref">
-      <b>🎁 Parrainage : un booster offert à chacun</b>
-      <span>${info.code ? `Ton ami installe Linkgeek puis entre ton code <b class="mono">${esc(info.code)}</b> dans Amis : vous recevez chacun un booster gratuit.` : 'Connecte-toi au mode en ligne pour avoir ton code de parrainage.'}</span>
-      <div class="ref-prog"><div class="up-bar"><i style="width:${Math.round(((info.gained || 0) / (info.max || 5)) * 100)}%"></i></div><small>${info.gained || 0} / ${info.max || 5} boosters gagnés par parrainage</small></div>
-    </div>
+    ${info.code ? `<div class="share-ref"><b>Ton code ami : <span class="mono">${esc(info.code)}</span></b><span>Ton ami installe Linkgeek puis t'ajoute avec ce code dans Amis.</span></div>` : ''}
     <div class="row"><button class="ghost" data-sh="open">Ouvrir la page</button><button class="ghost" data-sh="close">Fermer</button><button class="primary" data-sh="message">Copier le message d'invitation</button></div>
   </div></div>`;
   root.onclick = async (e) => {
@@ -331,7 +326,7 @@ document.addEventListener('submit', async (e) => {
     try { await api.setLfg(true, { game: $('#lfg-game').value, note: $('#lfg-note').value }); toast('🔎 Ton statut « Recherche un coéquipier » est visible pendant 24 h'); document.activeElement.blur(); loadSocial(); } catch (err) { toast(errMsg(err), true); }
   } else if (f.id === 'ref-form') {
     e.preventDefault();
-    try { state.social = await api.claimReferral($('#ref-code').value); toast('🎁 Parrainage validé : un booster gratuit t\'attend dans Cartes !'); render(true); } catch (err) { toast(errMsg(err), true); }
+    try { state.social = await api.claimReferral($('#ref-code').value); toast('Parrainage validé'); render(true); } catch (err) { toast(errMsg(err), true); }
   } else if (f.id === 'contact-form') {
     e.preventDefault();
     const m = $('#contact-msg');

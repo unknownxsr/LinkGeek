@@ -57,10 +57,10 @@ function sanitizeRanks(list) {
 const MIN = 60000;
 const DAY = 86400000;
 const pad = (n) => String(n).padStart(2, '0');
-const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const startOfDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const startOfWeek = (ms) => { const d = new Date(startOfDay(ms)); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
-const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
+const LGTime = require('./lgtime'); // Linkgeek day: 1:00 → 1:00, week: from Monday 1:00 (Paris time)
+const dayKey = (ms) => LGTime.dayKey(ms);
+/** Midnight on this computer of the day called key (how days started before the 1:00 reset). */
+const localMidnight = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 const pl = (n, w, p = w + 's') => `${n} ${n > 1 ? p : w}`;
 
 /* ---------- Challenge pools ---------- */
@@ -76,6 +76,10 @@ const DAILY = [
   { key: 'friend', icon: 'duo', goal: 1, xp: 120, title: () => 'Joue avec un ami', metric: (m) => m.friendPlays, available: (c) => c.friends > 0 },
   { key: 'fav', icon: 'star', goal: 1, xp: 60, title: () => 'Joue à un de tes favoris', metric: (m) => m.favPlayed, available: (c) => c.favorites > 0 },
   { key: 'top5', icon: 'heart', goal: 1, xp: 60, title: () => 'Joue à un jeu de ton top 5', metric: (m) => m.top5Played, available: (c) => c.top5 > 0 },
+  // aim challenges (Compétitif → Échauffement), offered to players who own a competitive FPS or already used the trainer.
+  // Their XP is fixed per day / week: playing more exercises never gives more XP.
+  { key: 'warm', icon: 'target', goal: 1, xp: 60, title: () => 'Termine ton échauffement du jour', metric: (m) => m.warmups, available: (c) => c.aim },
+  { key: 'aim3', icon: 'target', goal: 3, xp: 50, title: () => 'Fais 3 exercices de visée', metric: (m) => m.aimRuns, available: (c) => c.aim },
 ];
 const WEEKLY = [
   { key: 'play5h', icon: 'clock', goal: 300, unit: 'min', xp: 300, title: () => 'Joue 5 heures cette semaine', metric: (m) => m.minutes },
@@ -87,6 +91,7 @@ const WEEKLY = [
   { key: 'platforms2', icon: 'grid', goal: 2, xp: 300, title: (g) => `Joue sur ${g} plateformes différentes`, metric: (m) => m.platforms, available: (c) => c.platforms > 1 },
   { key: 'friends3', icon: 'duo', goal: 3, xp: 450, title: (g) => `Joue ${g} fois avec des amis`, metric: (m) => m.friendPlays, available: (c) => c.friends > 0 },
   { key: 'dailies10', icon: 'check', goal: 10, xp: 400, title: (g) => `Termine ${g} défis quotidiens`, metric: (m) => m.dailiesDone },
+  { key: 'warm3', icon: 'target', goal: 3, xp: 300, title: () => 'Échauffe-toi 3 jours différents', metric: (m) => m.warmDays, available: (c) => c.aim },
 ];
 const ONETIME = [
   { key: 'o_launch', icon: 'rocket', goal: 1, xp: 50, title: () => 'Lance ton premier jeu depuis Linkgeek', metric: (c) => c.launchesTotal },
@@ -170,6 +175,7 @@ class Challenges {
       top5Ids: new Set(((d.profile && d.profile.top5) || []).filter(Boolean)),
       avatar: d.profile && d.profile.avatar ? 1 : 0,
       google: d.account ? 1 : 0,
+      aim: !!(this.getAim && this.getAim()), // owns a competitive FPS or already used the aim trainer
       platforms: new Set(games.filter((g) => g.playtimeSec > 0).map((g) => g.source)).size,
       launchesTotal: (d.events || []).filter((e) => e.t === 'launch').length,
       playedWith: Object.keys((d.achievements && d.achievements.playedWith) || {}).length,
@@ -205,6 +211,9 @@ class Challenges {
       platforms: new Set([...ids].map((id) => ctx.byId.get(id)).filter(Boolean).map((g) => g.source)).size,
       launches: events.filter((e) => e.t === 'launch').length,
       friendPlays: events.filter((e) => e.t === 'friend').length,
+      aimRuns: events.filter((e) => e.t === 'aim').length,
+      warmups: events.some((e) => e.t === 'warm') ? 1 : 0,
+      warmDays: new Set(events.filter((e) => e.t === 'warm').map((e) => dayKey(e.at))).size,
       favPlayed: [...ids].some((id) => (this.store.data.favorites || []).includes(id)) ? 1 : 0,
       top5Played: [...ids].some((id) => ctx.top5Ids.has(id)) ? 1 : 0,
       comebacks,
@@ -231,14 +240,27 @@ class Challenges {
     return chosen;
   }
 
+  /**
+   * The current day and week: { dKey, d0, d1, wKey, w0, w1 } (keys = date of their start, times in ms).
+   * Update night: challenges drawn just after midnight by an older version (a day that, at 1:00 time, starts
+   * only at the next 1:00) are kept until that 1:00, so they never jump back to the previous day.
+   */
+  periods(now = Date.now()) {
+    const cur = (this.data && this.data.current) || {};
+    let dKey = LGTime.dayKey(now); let d0 = LGTime.dayStart(now); const d1 = LGTime.nextDay(now);
+    let wKey = LGTime.weekKey(now); let w0 = LGTime.weekStart(now); const w1 = LGTime.nextWeek(now);
+    const ahead = (c, key, next) => c && typeof c.key === 'string' && c.key > key && c.key <= next;
+    if (ahead(cur.day, dKey, LGTime.addDays(dKey, 1))) { dKey = cur.day.key; d0 = Math.min(localMidnight(dKey), now); }
+    if (ahead(cur.week, wKey, LGTime.addDays(wKey, 7))) { wKey = cur.week.key; w0 = Math.min(localMidnight(wKey), now); }
+    return { dKey, d0, d1, wKey, w0, w1 };
+  }
+
   state() {
     const now = Date.now();
     const ctx = this.context();
     const spans = this.spans();
     const p = this.data;
-    const d0 = startOfDay(now); const d1 = addDays(d0, 1);
-    const w0 = startOfWeek(now); const w1 = addDays(w0, 7);
-    const dKey = dayKey(d0); const wKey = dayKey(w0);
+    const { dKey, d0, d1, wKey, w0, w1 } = this.periods(now);
     const md = this.metrics(d0, d1, ctx, spans);
     const mw = this.metrics(w0, w1, ctx, spans);
     const item = (prefix, c, m) => {
@@ -320,10 +342,36 @@ class Challenges {
     return info;
   }
 
+  /**
+   * Several XP gains at once (season pass rewards), one history line each and a single
+   * onComplete. kind 'pass': the shop pays no Geek Coins for this XP and it never feeds the pass.
+   * @param {{xp: number, title: string}[]} items
+   */
+  grantItems(items, kind = 'pass') {
+    const p = this.data;
+    const before = levelFromXp(p.xp).level;
+    const done = [];
+    for (const it of items) {
+      const beforeXp = p.xp;
+      p.xp = capXp(p.xp + (Number(it.xp) || 0));
+      const title = String(it.title || '').slice(0, 120);
+      p.history.unshift({ title, xp: p.xp - beforeXp, at: Date.now(), kind });
+      done.push({ title, xp: p.xp - beforeXp, kind });
+    }
+    p.history = p.history.slice(0, 100);
+    this.store.save();
+    const info = this.levelInfo();
+    const ranks = this.ranks();
+    const levelUp = info.level > before ? { from: before, to: info.level, rank: info.rank, rankName: info.rankName, rankUp: rankFor(before, ranks).key !== info.rank } : null;
+    const result = { completed: done, levelUp, level: info };
+    this.onComplete(result);
+    return info;
+  }
+
   /** Admin: draws 3 new daily challenges (those already finished today stay counted). */
   rerollDaily() {
     const p = this.data;
-    const key = dayKey(startOfDay(Date.now()));
+    const key = this.periods().dKey;
     p.reroll = { key, n: p.reroll && p.reroll.key === key ? p.reroll.n + 1 : 1 };
     delete p.current.day;
     this.store.save();

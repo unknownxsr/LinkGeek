@@ -8,6 +8,7 @@
  * The engine keeps the "tiers" shape of the old tiered system (one tier per
  * trophy) so the admin panel, titles, showcase and profile keep working.
  */
+const LGTime = require('./lgtime'); // Linkgeek day: 1:00 → 1:00 (Paris time)
 const { levelFromXp } = require('./challenges');
 const H = 3600;
 const GB = 1024 ** 3;
@@ -125,10 +126,8 @@ class Achievements {
     const name = (d.profile && d.profile.name) || (this.getName ? this.getName() : '') || '';
     const soc = (d.profile && d.profile.socials) || {};
     const visited = new Set(d.visitedPages || []);
-    // longest run of consecutive days with a tracked session
-    const dayStarts = [...new Set(sessions.map((s) => new Date(s.start).setHours(0, 0, 0, 0)))].sort((x, y) => x - y);
-    let bestStreak = 0; let run = 0; let prev = null;
-    for (const t of dayStarts) { run = prev !== null && Math.round((t - prev) / 86400000) === 1 ? run + 1 : 1; bestStreak = Math.max(bestStreak, run); prev = t; }
+    // longest run of consecutive days with a tracked session (Linkgeek days, see src/lgtime.js)
+    const bestStreak = LGTime.dayRuns(LGTime.playedDays(sessions, d.lgTimeSince || 0)).best;
     const shop = d.shop || {};
     return {
       bestStreak,
@@ -221,6 +220,12 @@ class Achievements {
     if (fresh.length) this.onUnlock(fresh);
     this.schedule(); // the ultimate trophy may change
     return { name: def.name, tier: t, tierName: t ? tierName(def) : null };
+  }
+
+  /** Unlocked trophies with the date of their unlock (« Moments forts », src/moments.js). */
+  dated() {
+    const u = this.data.unlocked;
+    return DEFS.filter((d) => (u[d.key] || {}).tier).map((d) => ({ key: d.key, name: d.name, rarity: d.rarity, at: (u[d.key].dates || {})[1] || 0 }));
   }
 
   /** Every trophy with its real name (admin panel only). */

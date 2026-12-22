@@ -32,6 +32,17 @@ const BOOST_MS = 10 * 60 * 1000;
 const FIRST_LEVEL_MAX = 5;
 
 const SV_TIME = { '.sv': 'timestamp' };
+// Anti-spam counters kept in rate/{uid}/{kind} { w: start of the window, n: writes in it }. The Firebase rules
+// refuse a message or a friend request that does not move the counter, and refuse a counter above the limit.
+const RATE = {
+  msg: { ms: 60 * 1000, max: 30, msg: 'Tu envoies trop de messages : attends une minute' },
+  req: { ms: 60 * 60 * 1000, max: 20, msg: 'Trop de demandes d\'ami : réessaie dans une heure' },
+  xh: { ms: 60 * 60 * 1000, max: 10, msg: 'Tu publies trop de viseurs : réessaie dans une heure' }, // crosshair gallery (src/xhgallery.js)
+};
+const LGTime = require('./lgtime');
+const { cleanLink, cleanLive } = require('./twitch');
+const { cleanAccounts, cleanYtLive } = require('./links');
+const LIVE_POLL_MS = 60 * 1000; // Twitch lives: the server checks every 2 min, the app reads every minute
 
 function makeCode() {
   let s = '';
@@ -129,7 +140,16 @@ class Online {
     this.serverOffset = 0;
     this.users = {};       // fid -> users/{fid}
     this.presence = {};    // fid -> presence/{fid}
+    this.acts = {};        // fid -> true / false: « Partager mon activité avec mes amis » (privacy/{fid}/act)
     this.cards = {};       // fid -> cards/{fid} (public profile, friends only)
+    this.twitch = {};      // fid -> twitch/{fid} (verified Twitch account, written by the server only)
+    this.lives = {};       // fid -> twitchLive/{fid} while live
+    this.myTwitch = null;  // my own twitch/{uid}
+    this.myLive = null;
+    this.links = {};       // fid -> { discord, epic, youtube } (verified accounts, written by the server only)
+    this.ytLives = {};     // fid -> youtubeLive/{fid} (live / new video)
+    this.myLinks = {};     // my own verified accounts
+    this.myYtLive = null;
     this.friendIds = [];
     this.requests = [];
     this.streams = new Map();
@@ -213,9 +233,34 @@ class Online {
     const j = await r.json().catch(() => null);
     if (!r.ok) {
       const msg = j && j.error ? j.error : r.status;
-      throw new Error(msg === 'Permission denied' ? 'Accès refusé par le serveur (règles Firebase ?)' : 'Erreur serveur : ' + msg);
+      const err = new Error(msg === 'Permission denied' ? 'Accès refusé par le serveur (règles Firebase ?)' : 'Erreur serveur : ' + msg);
+      err.denied = msg === 'Permission denied';
+      throw err;
     }
     return j;
+  }
+
+  /**
+   * A write limited by an anti-spam counter (see RATE): `updates` (path -> value, from the root) and my
+   * counter go in ONE multi-path update, so the rules can check them together.
+   */
+  async rated(kind, updates) {
+    const lim = RATE[kind];
+    const me = this.session.uid;
+    this.rates = this.rates || {};
+    const attempt = async (fresh) => {
+      if (fresh || !this.rates[kind]) this.rates[kind] = (await this.db('GET', `rate/${me}/${kind}`).catch(() => null)) || { w: 0, n: 0 };
+      const cur = this.rates[kind];
+      const now = this.now();
+      const next = Number(cur.w) > now - lim.ms ? { w: Number(cur.w), n: (Number(cur.n) || 0) + 1 } : { w: now - 1500, n: 1 };
+      if (next.n > lim.max) { const e = new Error(lim.msg); e.rate = true; throw e; }
+      await this.db('PATCH', '', { ...updates, [`rate/${me}/${kind}`]: next });
+      this.rates[kind] = next;
+    };
+    try { await attempt(false); } catch (e) {
+      if (!e.denied) throw e;
+      await attempt(true); // my copy of the counter was stale (another PC, clock): read it again, once
+    }
   }
 
   /* ---------- Lifecycle ---------- */
@@ -233,6 +278,7 @@ class Online {
     this.openOwnStreams();
     if (this.onStarted) this.onStarted(); // invites, duels, coéquipiers (src/social.js)
     this.timers.push(setInterval(() => this.heartbeat().catch(() => {}), HEARTBEAT_MS));
+    this.timers.push(setInterval(() => this.refreshLives().catch(() => {}), LIVE_POLL_MS));
     this.timers.push(setInterval(() => {
       // full refresh: often without live streams, rarely with them
       if (!this.live || Date.now() - this.lastFull >= SLOW_POLL_MS) this.poll().catch(() => {});
@@ -253,7 +299,9 @@ class Online {
     this.stopTimers();
     this.session = null;
     this.saveRefreshToken(null);
-    this.users = {}; this.presence = {}; this.friendIds = []; this.requests = [];
+    this.users = {}; this.presence = {}; this.acts = {}; this.friendIds = []; this.requests = [];
+    this.twitch = {}; this.lives = {}; this.myTwitch = null; this.myLive = null; this.myTwitchKnown = false;
+    this.links = {}; this.ytLives = {}; this.myLinks = {}; this.myYtLive = null; this.myLinksKnown = false;
     this.emit({ status: this.configured ? 'signed-out' : 'unconfigured', friends: [], requests: [], code: null, live: false });
   }
 
@@ -324,9 +372,12 @@ class Online {
     for (const g of grants) paths.push(`grants/${me}/${g}`);
     if (code) paths.push(`codes/${code}`);
     for (const w of (this.getWeeklyWeeks ? this.getWeeklyWeeks() : [])) paths.push(`weekly/${w}/${me}`);
-    paths.push(`avatars/${me}`, `discord/${me}`, `discordLinks/${me}`);
+    paths.push(`avatars/${me}`, `banners/${me}`, `discord/${me}`, `discordLinks/${me}`, `twitch/${me}`, `twitchLive/${me}`, `epic/${me}`, `epicStats/${me}`, `youtube/${me}`, `youtubeLive/${me}`);
+    if (this.beforeDelete) await this.beforeDelete().catch(() => {}); // my own messages in each conversation (src/chat.js)
     if (this.getExtraDeletePaths) paths.push(...this.getExtraDeletePaths()); // coéquipier, invites, duels index…
     paths.push(`users/${me}`);
+    paths.push(`rate/${me}/msg`, `rate/${me}/req`); // the rules free the anti-spam counters once the profile is gone
+    if (this.getLateDeletePaths) paths.push(...this.getLateDeletePaths()); // lists the rules only let go after the profile (crosshair gallery)
     let failed = 0;
     for (const p of paths) await this.db('DELETE', p).catch(() => { failed++; });
     const c = this.requireConfig();
@@ -337,7 +388,9 @@ class Online {
     this.stopTimers();
     this.session = null;
     this.saveRefreshToken(null);
-    this.users = {}; this.presence = {}; this.friendIds = []; this.requests = [];
+    this.users = {}; this.presence = {}; this.acts = {}; this.friendIds = []; this.requests = [];
+    this.twitch = {}; this.lives = {}; this.myTwitch = null; this.myLive = null;
+    this.links = {}; this.ytLives = {}; this.myLinks = {}; this.myYtLive = null;
     this.emit({ status: this.configured ? 'signed-out' : 'unconfigured', friends: [], requests: [], code: null, live: false });
     return { authDeleted: !!(r && r.ok), failed };
   }
@@ -361,6 +414,7 @@ class Online {
     await this.publishAdmin();
     await this.publishFrame().catch(() => {});
     await this.publishAvatar().catch(() => {});
+    await this.publishBanner().catch(() => {});
     await this.publishLevel();
     await this.publishCard(true);
   }
@@ -371,6 +425,7 @@ class Online {
     await this.db('PATCH', `users/${this.session.uid}`, { name: id.name || 'Joueur', photo: id.photo || null }).catch(() => {});
     await this.publishFrame().catch(() => {});
     await this.publishAvatar().catch(() => {});
+    await this.publishBanner().catch(() => {});
     await this.publishLevel().catch(() => {});
     await this.publishCard().catch(() => {});
   }
@@ -416,21 +471,37 @@ class Online {
     if (!this.session || !this.getCard) return;
     let card;
     try { card = this.getCard(); } catch { return; }
+    // weekHours: never more than the server rules accept (time since Monday, time since my last card)
+    const w = this.getWeekly ? this.getWeekly() : null;
+    let last = null;
+    if (w && card.week === w.week) {
+      last = await this.lastHours('card', w.week, `cards/${this.session.uid}`, 'weekHours');
+      card.weekHours = LGTime.capHours(card.weekHours, w.start, last, this.now());
+    }
     const key = JSON.stringify(card);
     if (!force && key === this.lastCard) return;
-    try {
-      await this.db('PUT', `cards/${this.session.uid}`, card);
+    const put = async (c) => {
+      await this.db('PUT', `cards/${this.session.uid}`, { ...c, at: SV_TIME });
       this.lastCard = key;
+      if (w && c.week === w.week) this.hoursSent.card = { week: w.week, hours: c.weekHours, at: this.now() };
+    };
+    try {
+      await put(card);
     } catch {
-      // rules from an older version (no "banner" / "bestCards" yet): publish the rest of the card anyway
-      if (!card.banner && !card.bestCards) return;
-      const { banner, bestCards, ...rest } = card;
-      try { await this.db('PUT', `cards/${this.session.uid}`, rest); this.lastCard = key; } catch { /* ignore */ }
+      // my clock may be off: the hours I last sent are always accepted
+      if (last && card.weekHours > last.hours) { try { await put({ ...card, weekHours: last.hours }); return; } catch { /* below */ } }
+      // rules from an older version (no "banner", "bio", "played" or records.streak yet): publish the rest anyway
+      const { banner, bestCards, bio, played, ...rest } = card;
+      if (rest.records && 'streak' in rest.records) { const { streak, ...r } = rest.records; rest.records = r; }
+      if (JSON.stringify(rest) === key) return;
+      try { await put(rest); } catch { /* ignore */ }
     }
   }
 
   /**
    * Global weekly leaderboard: weekly/{monday}/{uid} = { name, photo, frame, title, level, hours, at },
+   * the week running from Monday 1:00 (Paris time), see src/lgtime.js. The server rules cap "hours"
+   * by the time elapsed (anti-cheat): we publish within those limits.
    * readable by every signed-in player. Skipped (and my entry removed) if I opted out.
    */
   async publishWeekly() {
@@ -442,23 +513,46 @@ class Online {
       return;
     }
     const id = this.getIdentity();
-    const entry = { name: String(id.name || 'Joueur').slice(0, 40), hours: Math.max(0, Math.min(168, w.hours)), level: id.level || 1 };
+    // same limits as the server rules: no more than the time since Monday 1:00, nor than the time since my last entry
+    const last = await this.lastHours('weekly', w.week, path, 'hours');
+    const entry = { name: String(id.name || 'Joueur').slice(0, 40), hours: LGTime.capHours(w.hours, w.start, last, this.now()), level: id.level || 1 };
     if (/^[A-Z]{2}$/.test(w.country || '')) entry.country = w.country; // country leaderboard
     if (id.photo && /^https:\/\//.test(id.photo)) entry.photo = id.photo;
     if (id.frame) entry.frame = id.frame;
     if (id.title) entry.title = id.title;
     const key = JSON.stringify([path, entry]);
     if (key === this.lastWeekly || entry.hours <= 0) return;
-    try {
-      await this.db('PUT', path, { ...entry, at: SV_TIME });
+    const put = async (e) => {
+      await this.db('PUT', path, { ...e, at: SV_TIME });
       this.lastWeekly = key;
+      this.hoursSent.weekly = { week: w.week, hours: e.hours, at: this.now() };
       if (this.onWeeklyPublished) this.onWeeklyPublished(w.week);
+    };
+    try {
+      await put(entry);
     } catch {
-      // rules not republished yet (no "country"): publish without it
-      if (!entry.country) return;
-      const { country, ...rest } = entry;
-      try { await this.db('PUT', path, { ...rest, at: SV_TIME }); this.lastWeekly = key; if (this.onWeeklyPublished) this.onWeeklyPublished(w.week); } catch { /* ignore */ }
+      // refused: rules not republished yet (no "country"), or my clock is off (the hours I last sent are always accepted)
+      const tries = [];
+      if (entry.country) { const { country, ...rest } = entry; tries.push(rest); }
+      if (last && entry.hours > last.hours) tries.push({ ...entry, hours: last.hours });
+      for (const t of tries) { try { await put(t); return; } catch { /* next */ } }
     }
+  }
+
+  /**
+   * My last accepted hours for this week ({ hours, at }), to stay within the server rules.
+   * Known after my first publish; after a restart, read back once from the server.
+   */
+  async lastHours(kind, week, path, field) {
+    if (!this.hoursSent) this.hoursSent = {};
+    const mine = this.hoursSent[kind];
+    if (mine && mine.week === week) return mine;
+    if (mine && mine.read === week) return null; // already read: nothing this week
+    this.hoursSent[kind] = { read: week };
+    const [h, at] = await Promise.all([this.db('GET', `${path}/${field}`).catch(() => null), this.db('GET', `${path}/at`).catch(() => null)]);
+    if (typeof h !== 'number' || typeof at !== 'number' || !LGTime.entryOk({ [field]: h, at }, week, field)) return null;
+    this.hoursSent[kind] = { week, hours: h, at };
+    return this.hoursSent[kind];
   }
 
   /**
@@ -470,21 +564,23 @@ class Online {
     const me = this.session.uid;
     if (country) {
       const all = (await this.db('GET', `weekly/${week}`, undefined, { orderBy: '"country"', equalTo: `"${country}"` })) || {};
-      const list = Object.entries(all).filter(([, e]) => e && e.hours > 0 && e.country === country)
+      const list = Object.entries(all).filter(([, e]) => e && e.hours > 0 && e.country === country && LGTime.entryOk(e, week))
         .map(([uid, e]) => this.weeklyRow(uid, e))
         .sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), 'fr'));
       const i = list.findIndex((r) => r.me);
       const myRank = i >= 0 ? i + 1 : myHours > 0 ? list.filter((r) => r.hours > myHours).length + 1 : null;
       return { rows: list.slice(0, n).concat(i >= n ? [list[i]] : []), myRank, total: list.length };
     }
-    const top = (await this.db('GET', `weekly/${week}`, undefined, { orderBy: '"hours"', limitToLast: n })) || {};
-    const rows = Object.entries(top).filter(([, e]) => e && e.hours > 0)
+    // a few more than needed: entries that break the time limits are left out
+    const top = (await this.db('GET', `weekly/${week}`, undefined, { orderBy: '"hours"', limitToLast: n + 15 })) || {};
+    const rows = Object.entries(top).filter(([, e]) => e && e.hours > 0 && LGTime.entryOk(e, week))
       .map(([uid, e]) => this.weeklyRow(uid, e))
-      .sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), 'fr'));
+      .sort((a, b) => b.hours - a.hours || String(a.name).localeCompare(String(b.name), 'fr'))
+      .slice(0, n);
     let myRank = rows.findIndex((r) => r.me) + 1 || null;
     if (!myRank && myHours > 0) {
       const above = (await this.db('GET', `weekly/${week}`, undefined, { orderBy: '"hours"', startAt: myHours }).catch(() => null)) || {};
-      myRank = Object.entries(above).filter(([uid, e]) => uid !== me && e && e.hours > myHours).length + 1;
+      myRank = Object.entries(above).filter(([uid, e]) => uid !== me && e && e.hours > myHours && LGTime.entryOk(e, week)).length + 1;
     }
     return { rows, myRank };
   }
@@ -548,6 +644,54 @@ class Online {
       await this.db('DELETE', `avatars/${uid}`).catch(() => {});
       this.me.avatarV = null;
     }
+  }
+
+  /**
+   * Custom profile banner (a photo chosen by the player): a JPEG in banners/{uid}, and its version in
+   * users/{uid}/bannerV so friends download it only when it changes. None: friends see the automatic banner.
+   */
+  async publishBanner() {
+    if (!this.session || !this.getBanner) return;
+    const uid = this.session.uid;
+    const b = this.getBanner();
+    const cur = (this.me && this.me.bannerV) || null;
+    if (b) {
+      if (cur === b.v) return;
+      await this.db('PUT', `banners/${uid}`, { data: b.data });
+      await this.db('PATCH', `users/${uid}`, { bannerV: b.v });
+      this.me.bannerV = b.v;
+    } else if (cur) {
+      await this.db('PATCH', `users/${uid}`, { bannerV: null });
+      await this.db('DELETE', `banners/${uid}`).catch(() => {});
+      this.me.bannerV = null;
+    }
+  }
+
+  /** A friend's custom banner (cached on this PC, refreshed when its version changes), or null. */
+  friendBanner(fid, u) {
+    const v = u && typeof u.bannerV === 'string' ? u.bannerV : null;
+    if (!v) return null;
+    if (!this.bannerCache) this.bannerCache = (this.loadBannerCache && this.loadBannerCache()) || {};
+    const c = this.bannerCache[fid];
+    if (c && c.v === v) return c.data;
+    this.fetchBanner(fid, v);
+    return (c && c.data) || null;
+  }
+
+  async fetchBanner(fid, v) {
+    this.bannerLoading = this.bannerLoading || new Set();
+    if (this.bannerLoading.has(fid)) return;
+    this.bannerLoading.add(fid);
+    try {
+      const r = await this.db('GET', `banners/${fid}`);
+      const data = r && typeof r.data === 'string' && /^data:image\/jpeg;base64,/.test(r.data) ? r.data : null;
+      if (data) {
+        this.bannerCache[fid] = { v, data };
+        for (const k of Object.keys(this.bannerCache)) if (!this.friendIds.includes(k)) delete this.bannerCache[k];
+        if (this.saveBannerCache) this.saveBannerCache(this.bannerCache);
+        this.rebuild();
+      }
+    } catch { /* rules not republished yet: automatic banner meanwhile */ } finally { this.bannerLoading.delete(fid); }
   }
 
   /** A friend's custom picture (cached on this PC, refreshed when its version changes). */
@@ -614,6 +758,7 @@ class Online {
     if (Number.isFinite(g.level)) body.level = Math.max(1, Math.min(100, Math.floor(g.level)));
     if (g.note) body.note = String(g.note).slice(0, 120);
     if (Number.isFinite(g.coins) && g.coins !== 0) body.coins = Math.max(-1000000, Math.min(1000000, Math.trunc(g.coins)));
+    if (Number.isFinite(g.linkCoins) && g.linkCoins !== 0) body.linkCoins = Math.max(-1000000, Math.min(1000000, Math.trunc(g.linkCoins)));
     if (g.ach) { body.ach = String(g.ach).slice(0, 30); body.tier = Math.max(0, Math.min(4, Math.floor(Number(g.tier) || 0))); }
     if (g.card && /^[a-z]{1,20}$/.test(String(g.card)) && Number.isFinite(g.cardN) && g.cardN !== 0) {
       body.card = String(g.card); body.cardN = Math.max(-999, Math.min(999, Math.trunc(g.cardN)));
@@ -621,7 +766,7 @@ class Online {
     }
     if (Number.isFinite(g.packs) && g.packs !== 0) body.packs = Math.max(-999, Math.min(999, Math.trunc(g.packs)));
     if (g.item && /^[a-z_]{2,30}$/.test(String(g.item))) { body.item = String(g.item); if (g.itemRemove) body.itemRemove = true; }
-    if (body.xp === undefined && body.level === undefined && body.coins === undefined && body.ach === undefined && body.card === undefined && body.packs === undefined && body.item === undefined) throw new Error('Indique de l\'XP, un niveau, des Geek Coins, un succès, un article, des cartes ou des boosters');
+    if (body.xp === undefined && body.level === undefined && body.coins === undefined && body.linkCoins === undefined && body.ach === undefined && body.card === undefined && body.packs === undefined && body.item === undefined) throw new Error('Indique de l\'XP, un niveau, des Geek Coins, des LinkCoins, un succès, un article, des cartes ou des boosters');
     await this.db('POST', `grants/${uid}`, body);
     if (body.xp === undefined && body.level === undefined) return;
     // lets the player show their new level right away (see publishLevel)
@@ -681,7 +826,11 @@ class Online {
     if (!changed && !force && this.lastBeat && Date.now() - this.lastBeat < HEARTBEAT_MS - 2000) return;
     const body = { state: a.state, game: a.game || null, lastSeen: SV_TIME };
     if (changed || force) body.since = SV_TIME;
-    const res = await this.db('PATCH', `presence/${this.session.uid}`, body);
+    // older server rules don't know 'dnd' yet: fall back to 'online' rather than stop sending presence
+    const res = await this.db('PATCH', `presence/${this.session.uid}`, body).catch((e) => {
+      if (body.state !== 'dnd') throw e;
+      return this.db('PATCH', `presence/${this.session.uid}`, { ...body, state: 'online' });
+    });
     if (res && typeof res.lastSeen === 'number') this.serverOffset = res.lastSeen - Date.now();
     this.lastActivityKey = key;
     this.lastBeat = Date.now();
@@ -729,16 +878,40 @@ class Online {
       ]);
       this.friendIds = Object.keys(friendIds || {});
       await Promise.all(this.friendIds.map(async (fid) => {
-        const [u, p, c] = await Promise.all([
+        const [u, p, c, tw, live, dc, ep, yt, ytl] = await Promise.all([
           this.db('GET', `users/${fid}`).catch(() => null),
           this.db('GET', `presence/${fid}`).catch(() => null),
           this.db('GET', `cards/${fid}`).catch(() => null),
+          this.db('GET', `twitch/${fid}`).catch(() => null),
+          this.db('GET', `twitchLive/${fid}`).catch(() => null),
+          this.db('GET', `discord/${fid}`).catch(() => null),
+          this.db('GET', `epic/${fid}`).catch(() => null),
+          this.db('GET', `youtube/${fid}`).catch(() => null),
+          this.db('GET', `youtubeLive/${fid}`).catch(() => null),
         ]);
+        await this.readAct(fid);
+        this.links[fid] = cleanAccounts({ discord: dc, epic: ep, youtube: yt });
+        this.ytLives[fid] = this.links[fid].youtube ? cleanYtLive(ytl) : null;
         this.users[fid] = u;
         this.presence[fid] = p;
         this.cards[fid] = c;
+        this.twitch[fid] = cleanLink(tw);
+        this.lives[fid] = this.twitch[fid] ? cleanLive(live) : null;
       }));
-      this.requests = Object.entries(reqs || {}).map(([from, r]) => ({ uid: from, name: r.name, photo: r.photo || null, at: r.at }));
+      const [myTw, myLive, myDc, myEp, myYt, myYtl] = await Promise.all([
+        this.db('GET', `twitch/${uid}`).catch(() => undefined),
+        this.db('GET', `twitchLive/${uid}`).catch(() => null),
+        this.db('GET', `discord/${uid}`).catch(() => undefined),
+        this.db('GET', `epic/${uid}`).catch(() => undefined),
+        this.db('GET', `youtube/${uid}`).catch(() => undefined),
+        this.db('GET', `youtubeLive/${uid}`).catch(() => null),
+      ]);
+      if (myDc !== undefined && myEp !== undefined && myYt !== undefined) { this.myLinks = cleanAccounts({ discord: myDc, epic: myEp, youtube: myYt }); this.myLinksKnown = true; }
+      this.myYtLive = this.myLinks.youtube ? cleanYtLive(myYtl) : null;
+      if (myTw !== undefined) { this.myTwitch = cleanLink(myTw); this.myTwitchKnown = true; } // undefined = not read (network): keep what we know
+      this.myLive = this.myTwitch ? cleanLive(myLive) : null;
+      this.requests = Object.entries(reqs || {}).filter(([from]) => !(this.isBlocked && this.isBlocked(from))) // src/safety.js
+        .map(([from, r]) => ({ uid: from, name: r.name, photo: r.photo || null, at: r.at }));
       this.lastFull = Date.now();
       this.syncFriendStreams();
       this.rebuild();
@@ -746,6 +919,64 @@ class Online {
       this.emit({ status: 'error', error: e.message });
     }
     try { await this.pollAdminData(); } catch { /* ignore */ }
+  }
+
+  /** Every minute: live status of my friends linked to Twitch, and mine. Rebuilds only if something changed. */
+  async refreshLives() {
+    if (!this.session) return;
+    const uid = this.session.uid;
+    const who = this.friendIds.filter((fid) => this.twitch[fid]);
+    if (this.myTwitch) who.push(uid);
+    const yw = this.friendIds.filter((fid) => this.links[fid] && this.links[fid].youtube);
+    if (this.myLinks.youtube) yw.push(uid);
+    if (!who.length && !yw.length) return;
+    const [got, ygot] = await Promise.all([
+      Promise.all(who.map((id) => this.db('GET', `twitchLive/${id}`).then(cleanLive, () => undefined))),
+      Promise.all(yw.map((id) => this.db('GET', `youtubeLive/${id}`).then(cleanYtLive, () => undefined))),
+    ]);
+    let changed = false;
+    yw.forEach((id, i) => {
+      if (ygot[i] === undefined) return;
+      const old = id === uid ? this.myYtLive : this.ytLives[id];
+      if (JSON.stringify(old || null) === JSON.stringify(ygot[i])) return;
+      changed = true;
+      if (id === uid) this.myYtLive = ygot[i]; else this.ytLives[id] = ygot[i];
+    });
+    who.forEach((id, i) => {
+      if (got[i] === undefined) return; // not read: keep the last known state
+      const old = id === uid ? this.myLive : this.lives[id];
+      if (JSON.stringify(old || null) === JSON.stringify(got[i])) return;
+      changed = true;
+      if (id === uid) this.myLive = got[i]; else this.lives[id] = got[i];
+    });
+    if (changed) this.rebuild();
+  }
+
+  /** Right after linking / unlinking (the server already wrote it). */
+  setMyTwitch(link, live) {
+    this.myTwitch = cleanLink(link);
+    this.myTwitchKnown = true;
+    this.myLive = this.myTwitch ? cleanLive(live) : null;
+    this.rebuild();
+  }
+
+  /** Right after linking / unlinking Discord, Epic or YouTube (the server already wrote it). */
+  setMyLink(provider, link) {
+    const next = { ...this.myLinks };
+    if (link) next[provider] = link; else delete next[provider];
+    this.myLinks = cleanAccounts(next);
+    this.myLinksKnown = true;
+    if (!this.myLinks.youtube) this.myYtLive = null;
+    this.rebuild();
+  }
+
+  /**
+   * Does this friend share their activity? Read with their card. Used by « Le temps joué avec tes amis » only:
+   * a failed read keeps the last answer, and without any answer the friend is not counted (src/together.js).
+   */
+  async readAct(fid) {
+    const v = await this.db('GET', `privacy/${fid}/act`).catch(() => undefined);
+    if (v !== undefined) this.acts[fid] = v !== false; // never chosen: on
   }
 
   /** Builds the friends list from what is cached (poll + live streams). */
@@ -761,6 +992,7 @@ class Online {
         uid: fid,
         name: (u && u.name) || 'Joueur',
         photo: this.friendPhoto(fid, u),
+        customBanner: this.friendBanner(fid, u),
         level: (u && Number(u.level)) || 1,
         admin: !!(u && u.admin),
         card: this.cards[fid] || null,
@@ -772,9 +1004,14 @@ class Online {
         game: state !== 'offline' && p && p.game ? p.game : null,
         since: p && p.since ? p.since - this.serverOffset : null,
         lastSeen: p && p.lastSeen ? p.lastSeen - this.serverOffset : null,
+        twitch: this.twitch[fid] || null,
+        twitchLive: this.lives[fid] || null,
+        links: this.links[fid] || {},
+        youtubeLive: this.ytLives[fid] || null,
+        sharesPlay: this.acts[fid], // undefined: not known yet
       };
     });
-    this.emit({ status: 'online', friends, requests: this.requests, code: this.code, error: null, live: this.live });
+    this.emit({ status: 'online', friends, requests: this.requests, code: this.code, error: null, live: this.live, myTwitch: this.myTwitch, myTwitchKnown: !!this.myTwitchKnown, myLive: this.myLive, myLinks: this.myLinks, myLinksKnown: !!this.myLinksKnown, myYtLive: this.myYtLive });
   }
 
   async addFriend(rawCode) {
@@ -795,12 +1032,31 @@ class Online {
     if (await this.db('GET', `friends/${me}/${fid}`)) throw new Error('Vous êtes déjà amis');
     // They already asked me: accept straight away
     if (await this.db('GET', `requests/${me}/${fid}`)) { await this.accept(fid); return 'accepted'; }
+    if (this.isBlocked && this.isBlocked(fid)) throw new Error('Tu as bloqué ce joueur : débloque-le d\'abord');
     const id = this.getIdentity();
     const body = { name: id.name || 'Joueur', at: SV_TIME };
     if (id.photo && /^https:\/\//.test(id.photo)) body.photo = id.photo;
-    await this.db('PUT', `requests/${fid}/${me}`, body);
+    // « Qui peut m'envoyer une demande d'ami » (privacy/{fid}/req, enforced by the rules): all | fof | none
+    const who = await this.db('GET', `privacy/${fid}/req`).catch(() => null);
+    if (who === 'none') throw new Error('Ce joueur n\'accepte pas les demandes d\'ami');
+    if (who === 'fof') {
+      const via = await this.mutualFriend(fid);
+      if (!via) throw new Error('Ce joueur n\'accepte que les demandes des amis de ses amis');
+      body.via = via;
+    }
+    try {
+      await this.rated('req', { [`requests/${fid}/${me}`]: body });
+    } catch (e) {
+      throw e.denied ? new Error('Ce joueur n\'accepte pas ta demande') : e;
+    }
     if (this.onSentRequest) this.onSentRequest(fid); // so deleting the account can withdraw it
     return 'sent';
+  }
+
+  /** One of my friends who is also a friend of this player (the rules let me check one name, never list). */
+  async mutualFriend(fid) {
+    const hits = await Promise.all(this.friendIds.slice(0, 60).map((m) => this.db('GET', `friends/${m}/${fid}`).then((v) => (v ? m : null)).catch(() => null)));
+    return hits.find(Boolean) || null;
   }
 
   async accept(fid) {

@@ -1,7 +1,7 @@
 {
   "name": "linkgeek",
   "productName": "Linkgeek",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Launcher de jeux unifié : Steam, Epic Games, Xbox / Game Pass, Battle.net, Ubisoft Connect, EA app, GOG et jeux ajoutés à la main, avec statistiques, succès, défis et amis.",
   "main": "main.js",
   "author": "Zenshyy",
@@ -23,7 +23,8 @@
   },
   "devDependencies": {
     "electron": "^39.0.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "three": "^0.187.0"
   },
   "build": {
     "appId": "com.zenshyy.linkgeek",
@@ -61,7 +62,10 @@
       "assets/**/*",
       "google-oauth.json",
       "online-config.json",
-      "firebase/**/*"
+      "firebase/**/*",
+      "!firebase/functions/**",
+      "!firebase/firebase.json",
+      "!firebase/*.md"
     ],
     "publish": [
       {

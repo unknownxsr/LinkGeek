@@ -19,6 +19,7 @@
  * free booster, at most REF_MAX boosters earned this way per player.
  */
 const crypto = require('crypto');
+const LGTime = require('./lgtime'); // a duel lasts one Linkgeek week: Monday 1:00 → Monday 1:00 (Paris time)
 
 const SV_TIME = { '.sv': 'timestamp' };
 const DAY = 86400000;
@@ -240,7 +241,7 @@ class Social {
     const old = this.weekInfo().start - 35 * DAY;
     for (const [id, d] of Object.entries(out)) {
       const ld = this.local.duels[id];
-      if (new Date(d.week + 'T00:00:00').getTime() < old && (!ld || ld.result)) {
+      if (LGTime.weekStartOf(d.week) < old && (!ld || ld.result)) {
         this.online.db('DELETE', `userDuels/${me}/${id}`).catch(() => {});
         delete this.duels[id];
       }
@@ -254,8 +255,8 @@ class Social {
     const ld = l.duels[id] || (l.duels[id] = {});
     if (ld.result) return;
     const wk = this.weekInfo();
-    const start = new Date(d.week + 'T00:00:00').getTime();
-    const end = start + 7 * DAY;
+    const start = LGTime.weekStartOf(d.week);
+    const end = LGTime.weekStartOf(LGTime.addDays(d.week, 7));
     const over = d.week !== wk.week && Date.now() >= end;
     const refund = (why) => {
       if (ld.staked) this.addCoins(ld.staked, why);

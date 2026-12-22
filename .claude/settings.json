@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./node_modules/**)",
+      "Read(./discord-bot/node_modules/**)",
+      "Read(./dist/**)",
+      "Read(./package-lock.json)",
+      "Read(./discord-bot/package-lock.json)",
+      "Read(./discord-bot/bot.log)",
+      "Read(./discord-bot/jeton.txt)",
+      "Read(./discord-bot/cle-firebase.json)",
+      "Read(./discord-bot/.env)",
+      "Read(./online-config.json)",
+      "Read(./google-oauth.json)"
+    ]
+  }
+}

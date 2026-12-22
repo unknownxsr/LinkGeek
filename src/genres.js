@@ -12,9 +12,12 @@ const GENRES = {
   fps: { name: 'Tir', tags: ['FPS', 'Shooter', 'Third-Person Shooter', 'Looter Shooter', 'Hero Shooter', 'Arena Shooter', 'Tactical', 'Battle Royale', 'Extraction Shooter', 'Military'] },
   survival: { name: 'Survie', tags: ['Survival', 'Open World Survival Craft', 'Survival Horror'] },
   adventure: { name: 'Aventure / RPG', tags: ['Adventure', 'RPG', 'Action RPG', 'JRPG', 'Action-Adventure', 'CRPG', 'Party-Based RPG', 'Open World', 'Souls-like', 'Story Rich'] },
+  builder: { name: 'Gestion / Simulation', tags: ['City Builder', 'Management', 'Colony Sim', 'Base Building', 'Farming Sim', 'Automation', 'Tycoon', 'Resource Management', 'Economy', 'Business', 'Life Sim', 'Building', 'Simulation'] },
+  racing: { name: 'Course / Sport', tags: ['Racing', 'Driving', 'Sports', 'Arcade Racing', 'Automobile Sim', 'Motorbike', 'Soccer', 'Football', 'Basketball', 'Cycling', 'Skateboarding'] },
 };
 // Strong tags are enough on their own; weak ones must be among the top tags
-const WEAK = new Set(['Tactical', 'Military', 'Open World', 'Story Rich']);
+const WEAK = new Set(['Tactical', 'Military', 'Open World', 'Story Rich', 'Simulation', 'Building', 'Business', 'Economy']);
+const CLASSIFIER_V = 2; // bump when GENRES changes: cached tags are classified again, no new download
 
 function classify(tags, extra = []) {
   const top = [...tags.slice(0, 8), ...extra];
@@ -36,6 +39,11 @@ class Genres {
     const o = this.overrides[gameId];
     if (Array.isArray(o)) return o;
     const c = this.cache[gameId];
+    if (c && Array.isArray(c.tags) && c.v !== CLASSIFIER_V) {
+      // games detected before the Gestion / Course genres existed: classify their cached tags again
+      c.genres = [...new Set([...(Array.isArray(c.genres) ? c.genres : []), ...classify(c.tags)])];
+      c.v = CLASSIFIER_V;
+    }
     return c && Array.isArray(c.genres) ? c.genres : [];
   }
 
@@ -77,7 +85,7 @@ class Genres {
           const genre = String((j && j.genre) || '').split(',').map((s) => s.trim());
           // SteamSpy genres complete the tags (RPG / Adventure)
           const extra = genre.filter((x) => x === 'RPG' || x === 'Adventure');
-          this.cache[g.id] = { at: Date.now(), appid, genres: tags.length || extra.length ? classify(tags, extra) : null, tags: tags.slice(0, 8) };
+          this.cache[g.id] = { at: Date.now(), appid, genres: tags.length || extra.length ? classify(tags, extra) : null, tags: tags.slice(0, 8), v: CLASSIFIER_V };
           this.store.save();
           changed = true;
         } catch { /* offline or rate limited: next launch */ }

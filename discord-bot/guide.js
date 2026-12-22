@@ -84,6 +84,7 @@ const SECTIONS = [
     text: '• 🎨 **Thèmes** et apparence au choix.\n'
       + '• 🌍 Linkgeek en **français, anglais, espagnol, allemand et russe** (il suit la langue de Windows).\n'
       + '• 🎮 **Discord** : affiche à quoi tu joues sur ton profil Discord.\n'
+      + '• 🔗 **Comptes liés** : dans Paramètres → Mon compte, clique sur **« Connecter Discord »** : ton rang Linkgeek devient un rôle ici, tout seul.\n'
       + '• 🚀 Lancement au **démarrage de Windows** (facultatif).\n'
       + '• 🔄 **Mises à jour automatiques** : tu as toujours la dernière version.\n\n'
       + 'Une idée pour améliorer Linkgeek ? Partage-la dans le salon des suggestions. Bon jeu ! 🎮',
@@ -153,6 +154,7 @@ const SECTIONS_EN = [
     text: '• 🎨 **Themes** and appearance of your choice.\n'
       + '• 🌍 Linkgeek in **English, French, Spanish, German and Russian** (it follows your Windows language).\n'
       + '• 🎮 **Discord**: shows what you are playing on your Discord profile.\n'
+      + '• 🔗 **Linked accounts**: in Settings → My account, click **"Connect Discord"**: your Linkgeek rank becomes a role here, automatically.\n'
       + '• 🚀 Launch at **Windows startup** (optional).\n'
       + '• 🔄 **Automatic updates**: you always have the latest version.\n\n'
       + 'An idea to improve Linkgeek? Share it in the suggestions channel. Have fun! 🎮' },

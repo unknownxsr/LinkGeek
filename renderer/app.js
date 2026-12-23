@@ -5989,8 +5989,13 @@ async function refreshStats() {
   } catch (e) { console.error(e); }
 }
 
+/** Files loaded after this one (twitch-ui.js, chat-ui.js…) draw parts of the pages: they are all read at this point. */
+const pagesReady = new Promise((r) => {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', r, { once: true }); else r();
+});
 async function reload() {
-  const data = await api.getLibrary();
+  // no game before pagesReady: the home page would ask for a block that does not exist yet and stop the start-up
+  const [data] = await Promise.all([api.getLibrary(), pagesReady]);
   state.games = data.games;
   state.profile = data.profile;
   if (data.profile) setRanks(data.profile.ranks);

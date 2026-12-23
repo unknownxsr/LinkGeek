@@ -2,6 +2,9 @@
 
 Read only the section for the feature you are working on. The overview and the rules are in `CLAUDE.md`.
 
+## Start-up of the interface
+The files after `app.js` in `renderer/index.html` (`twitch-ui.js`, `chat-ui.js`…) draw parts of pages of `app.js`. `reload()` therefore waits for `pagesReady` (DOMContentLoaded) before it gives games to the page: without it, 2.2.0 stopped at every start except the first one (`homeLiveWidget is not defined`), and challenges, Boutique and daily bonus did not load. Tests: `test/boot.test.js`. A check in the app must open it TWICE on the same profile: the first start has no known games, so it does not show this kind of fault.
+
 ## Saved data (library.json, copies, export, restore)
 Everything is in `src/store.js` (tests: `test/store.test.js`, each in its own temporary folder); the windows are in `renderer/data-ui.js` (classes `dt-*`), the IPC in `main.js` (`data:*`).
 - **Reading:** `look(file)` answers absent / bad / ok. *Bad* = unreadable, empty, cut, or not a library (`isLibrary`: only `tracked`, `sessions` and `settings` are checked, and a missing field is not a defect: the first versions had no `settings`). A bad file is renamed `library.corrompu-DATE.json` (`-2`, `-3`… the same day) and never deleted by Linkgeek. A file held by another program (EBUSY, EPERM, EACCES) is tried again: about 0.5 s at start, later at the next save.
